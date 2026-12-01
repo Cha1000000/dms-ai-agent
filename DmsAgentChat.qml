@@ -5,6 +5,7 @@ import Quickshell
 import qs.Common
 import qs.Widgets
 import qs.Services
+import qs.DCommon.Widgets
 import "markdown2html.js" as Md
 
 Item {
@@ -109,7 +110,7 @@ Item {
             anchors.centerIn: parent
             spacing: Theme.spacingXXS
 
-            DankIcon {
+            DIcon {
                 name: chip.copied ? "check" : "content_copy"
                 size: chatRoot.iconTiny
                 color: chip.copied ? chip.copiedColor : chip.fg
@@ -298,7 +299,7 @@ Item {
         color: recording ? Theme.withAlpha(AgentTheme.error, 0.18)
             : (captureArea.containsMouse && !otherBusy && !warmingUp ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
 
-        DankIcon {
+        DIcon {
             id: captureIcon
             anchors.centerIn: parent
             name: transcribing ? "progress_activity" : (recording ? "stop" : capture.idleIcon)
@@ -347,7 +348,7 @@ Item {
         color: posButton.current ? Theme.withAlpha(AgentTheme.primary, 0.15)
                                  : (posArea.containsMouse ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
 
-        DankIcon {
+        DIcon {
             anchors.centerIn: parent
             name: posButton.iconName
             color: posButton.current ? AgentTheme.primary : AgentTheme.surfaceVariantText
@@ -452,7 +453,7 @@ Item {
                             width: parent.width - Theme.spacingL
                             spacing: Theme.spacingXXS
 
-                            DankIcon {
+                            DIcon {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 name: "description"; size: Theme.iconSizeSmall + Theme.spacingXS; color: AgentTheme.surfaceVariantText
                             }
@@ -483,7 +484,7 @@ Item {
                             color: dropAttachArea.containsMouse ? AgentTheme.danger
                                                                 : Theme.withAlpha(AgentTheme.shadow, 0.6)
 
-                            DankIcon {
+                            DIcon {
                                 anchors.centerIn: parent
                                 name: "close"; size: chatRoot.iconTiny; color: AgentTheme.onDark
                             }
@@ -513,7 +514,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     color: attachBtnArea.containsMouse ? Theme.withAlpha(AgentTheme.hoverTint, 0.35) : "transparent"
 
-                    DankIcon {
+                    DIcon {
                         anchors.centerIn: parent
                         name: "attach_file"; size: Theme.iconSizeSmall
                         color: AgentTheme.surfaceVariantText
@@ -530,7 +531,7 @@ Item {
                     TipArea { text: AgentService.tr("tip.attach") }
                 }
 
-                DankTextEdit {
+                DTextEdit {
                     id: inputField
                     anchors.fill: parent
                     anchors.leftMargin: attachButton.x + attachButton.width + chatRoot.gap - Theme.spacingM; anchors.rightMargin: chatRoot.gap
@@ -544,7 +545,7 @@ Item {
                     font.pixelSize: Theme.fontSizeMedium
                     keyForwardTargets: [inputKeys]
 
-                    // The card grows with the wrapped text; DankTextEdit does not expose
+                    // The card grows with the wrapped text; DTextEdit does not expose
                     // its height, so a hidden label with the same width and font measures it.
                     readonly property real contentHeight: inputMeasure.contentHeight
                     StyledText {
@@ -608,7 +609,7 @@ Item {
                                 font.pixelSize: Theme.fontSizeSmall; color: AgentTheme.surfaceVariantText
                                 anchors.verticalCenter: parent.verticalCenter
                             }
-                            DankIcon { name: modelDropdown.visible ? "expand_less" : "expand_more"; color: AgentTheme.surfaceVariantText; size: chatRoot.iconSmall; anchors.verticalCenter: parent.verticalCenter }
+                            DIcon { name: modelDropdown.visible ? "expand_less" : "expand_more"; color: AgentTheme.surfaceVariantText; size: chatRoot.iconSmall; anchors.verticalCenter: parent.verticalCenter }
                         }
 
                         MouseArea { id: modelDropArea; anchors.fill: parent; hoverEnabled: true; onClicked: { effortDropdown.visible = false; workDirPopup.visible = false; modelDropdown.visible = !modelDropdown.visible; if (modelDropdown.visible) AgentService.refreshModels(); } }
@@ -625,7 +626,7 @@ Item {
                         color: AgentService.activeEffort !== "" ? Theme.withAlpha(AgentTheme.primary, 0.15) : (effortArea.containsMouse || effortDropdown.visible ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
                         Row {
                             id: effortRow; anchors.centerIn: parent; spacing: Theme.spacingXS
-                            DankIcon { name: "neurology"; color: AgentService.activeEffort !== "" ? AgentTheme.accentOnTint : AgentTheme.surfaceVariantText; size: chatRoot.iconSmall; anchors.verticalCenter: parent.verticalCenter }
+                            DIcon { name: "neurology"; color: AgentService.activeEffort !== "" ? AgentTheme.accentOnTint : AgentTheme.surfaceVariantText; size: chatRoot.iconSmall; anchors.verticalCenter: parent.verticalCenter }
                             StyledText { text: AgentService.tr("effort." + (AgentService.activeEffort || "auto")); font.pixelSize: Theme.fontSizeSmall; color: AgentService.activeEffort !== "" ? AgentTheme.accentOnTint : AgentTheme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter }
                         }
                         MouseArea {
@@ -647,7 +648,7 @@ Item {
                             : (workDirArea.containsMouse || workDirPopup.visible ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
                         Row {
                             id: folderRow; anchors.centerIn: parent; spacing: Theme.spacingXS
-                            DankIcon { name: "folder"; color: AgentTheme.surfaceVariantText; size: chatRoot.iconSmall; anchors.verticalCenter: parent.verticalCenter }
+                            DIcon { name: "folder"; color: AgentTheme.surfaceVariantText; size: chatRoot.iconSmall; anchors.verticalCenter: parent.verticalCenter }
                             StyledText {
                                 text: AgentService.customWorkDir !== "" ? AgentService.customWorkDir.split("/").pop() : AgentService.tr("workdir.default")
                                 width: Math.min(implicitWidth, chatRoot.folderNameMaxWidth)
@@ -670,7 +671,7 @@ Item {
                     Rectangle {
                         width: chatRoot.chipSize; height: width; radius: height / 2
                         color: newChatArea.containsMouse ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent"
-                        DankIcon { anchors.centerIn: parent; name: "add"; color: AgentTheme.surfaceVariantText; size: Theme.iconSizeSmall }
+                        DIcon { anchors.centerIn: parent; name: "add"; color: AgentTheme.surfaceVariantText; size: Theme.iconSizeSmall }
                         MouseArea { id: newChatArea; anchors.fill: parent; hoverEnabled: true; onClicked: { AgentService.clearMessages(); AgentService.clearAttachments(false); messageModel.clear(); } }
                         TipArea { text: AgentService.tr("tip.newChat") }
                     }
@@ -679,7 +680,7 @@ Item {
                     Rectangle {
                         width: chatRoot.chipSize; height: width; radius: height / 2
                         color: historyArea.containsMouse || historyDropdown.visible ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent"
-                        DankIcon { anchors.centerIn: parent; name: "history"; color: AgentTheme.surfaceVariantText; size: Theme.iconSizeSmall }
+                        DIcon { anchors.centerIn: parent; name: "history"; color: AgentTheme.surfaceVariantText; size: Theme.iconSizeSmall }
                         MouseArea { id: historyArea; anchors.fill: parent; hoverEnabled: true; onClicked: { AgentService.loadHistory(); historyDropdown.visible = !historyDropdown.visible; } }
                         TipArea { text: AgentService.tr("tip.history") }
                     }
@@ -710,7 +711,7 @@ Item {
                         color: armed ? Theme.withAlpha(AgentTheme.primary, 0.15)
                             : (shotBtnArea.containsMouse ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: "photo_camera"
                             color: shotButton.armed ? AgentTheme.primary : AgentTheme.surfaceVariantText
@@ -771,7 +772,7 @@ Item {
                             }
                         }
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: AgentService.busy ? "stop" : "arrow_upward"
                             filled: AgentService.busy
@@ -957,7 +958,7 @@ Item {
             });
         }
 
-        DankListView {
+        DListView {
             id: modelList
             anchors.fill: parent
             anchors.topMargin: Theme.spacingXS
@@ -991,7 +992,7 @@ Item {
                         color: Theme.withAlpha(AgentTheme.surfaceVariantText, 0.5)
                     }
                     Item { Layout.fillWidth: true }
-                    DankIcon { visible: AgentService.isCurrentModel(modelData); name: "check"; color: AgentTheme.primary; size: chatRoot.iconSmall }
+                    DIcon { visible: AgentService.isCurrentModel(modelData); name: "check"; color: AgentTheme.primary; size: chatRoot.iconSmall }
                 }
                 MouseArea {
                     id: optArea; anchors.fill: parent; hoverEnabled: true
@@ -1049,7 +1050,7 @@ Item {
 
             Row {
                 width: parent.width; spacing: chatRoot.gap
-                DankTextField {
+                DTextField {
                     id: wdInput
                     width: parent.width - chatRoot.fieldHeight - chatRoot.gap; height: chatRoot.fieldHeight
                     topPadding: 0; bottomPadding: 0
@@ -1073,7 +1074,7 @@ Item {
                 Rectangle {
                     width: chatRoot.fieldHeight; height: width; radius: Theme.cornerRadius - Theme.spacingXXS
                     color: pickArea.containsMouse ? Theme.withAlpha(AgentTheme.hoverTint, 0.5) : Theme.withAlpha(AgentTheme.surfaceVariant, 0.3)
-                    DankIcon { anchors.centerIn: parent; name: "folder_open"; color: AgentTheme.surfaceText; size: chatRoot.iconMedium }
+                    DIcon { anchors.centerIn: parent; name: "folder_open"; color: AgentTheme.surfaceText; size: chatRoot.iconMedium }
                     MouseArea {
                         id: pickArea; anchors.fill: parent; hoverEnabled: true
                         onClicked: AgentService.pickWorkDir(function(path) { wdInput.text = path; workDirPopup.apply(path); })
@@ -1099,7 +1100,7 @@ Item {
                         MouseArea { id: recentArea; anchors.fill: parent; hoverEnabled: true; onClicked: { wdInput.text = modelData; workDirPopup.apply(modelData); } }
                         RowLayout {
                             anchors.fill: parent; anchors.leftMargin: Theme.spacingS; anchors.rightMargin: Theme.spacingXS; spacing: Theme.spacingS
-                            DankIcon { name: "folder"; size: Theme.iconSizeSmall; color: modelData === AgentService.customWorkDir ? AgentTheme.primary : AgentTheme.surfaceVariantText }
+                            DIcon { name: "folder"; size: Theme.iconSizeSmall; color: modelData === AgentService.customWorkDir ? AgentTheme.primary : AgentTheme.surfaceVariantText }
                             StyledText {
                                 text: modelData.indexOf(AgentService.homeDir + "/") === 0 ? "~" + modelData.substring(AgentService.homeDir.length) : modelData
                                 font.pixelSize: Theme.fontSizeSmall; color: AgentTheme.surfaceText
@@ -1110,7 +1111,7 @@ Item {
                                 // Same look as the delete button of the history list.
                                 color: forgetArea.containsMouse ? Theme.withAlpha(AgentTheme.danger, 0.2) : "transparent"
                                 opacity: forgetArea.containsMouse ? 1 : (recentArea.containsMouse ? 0.9 : 0.45)
-                                DankIcon { anchors.centerIn: parent; name: "close"; size: chatRoot.iconTiny; color: forgetArea.containsMouse ? AgentTheme.danger : AgentTheme.surfaceVariantText }
+                                DIcon { anchors.centerIn: parent; name: "close"; size: chatRoot.iconTiny; color: forgetArea.containsMouse ? AgentTheme.danger : AgentTheme.surfaceVariantText }
                                 MouseArea { id: forgetArea; anchors.fill: parent; hoverEnabled: true; onClicked: AgentService.forgetWorkDir(modelData) }
                                 TipArea { text: AgentService.tr("workdir.forget") }
                             }
@@ -1166,7 +1167,7 @@ Item {
                         anchors.fill: parent; anchors.leftMargin: Theme.spacingM; anchors.rightMargin: Theme.spacingM; spacing: chatRoot.gap
                         StyledText { text: AgentService.tr("effort." + (modelData || "auto")); font.pixelSize: Theme.fontSizeSmall; font.weight: AgentService.activeEffort === modelData ? Font.Bold : Font.Normal; color: AgentService.activeEffort === modelData ? AgentTheme.surfaceText : AgentTheme.surfaceVariantText }
                         Item { Layout.fillWidth: true }
-                        DankIcon { visible: AgentService.activeEffort === modelData; name: "check"; color: AgentTheme.primary; size: chatRoot.iconSmall }
+                        DIcon { visible: AgentService.activeEffort === modelData; name: "check"; color: AgentTheme.primary; size: chatRoot.iconSmall }
                     }
                     MouseArea { id: effArea; anchors.fill: parent; hoverEnabled: true; onClicked: { AgentService.chooseEffort(modelData); effortDropdown.visible = false; } }
                 }
@@ -1211,7 +1212,7 @@ Item {
                 id: clearAllRow
                 anchors.centerIn: parent
                 spacing: Theme.spacingXS
-                DankIcon {
+                DIcon {
                     name: "delete"; size: chatRoot.iconTiny
                     color: clearAllArea.containsMouse ? (AgentTheme.danger) : AgentTheme.surfaceVariantText
                     anchors.verticalCenter: parent.verticalCenter
@@ -1232,7 +1233,7 @@ Item {
             }
         }
 
-        DankListView {
+        DListView {
             id: historyList
             anchors.fill: parent; anchors.margins: Theme.spacingXS; anchors.topMargin: chatRoot.fieldHeight; clip: true; spacing: 0
             visible: AgentService.history.length > 0
@@ -1259,14 +1260,14 @@ Item {
                         visible: !historyRow.editing
                         Layout.fillWidth: true
                         spacing: Theme.spacingXS
-                        DankIcon {
+                        DIcon {
                             visible: historyRow.otherDir
                             name: "folder_open"; size: chatRoot.iconTiny
                             color: AgentTheme.surfaceVariantText
                         }
                         StyledText { text: modelData.title || "Chat"; font.pixelSize: Theme.fontSizeSmall; color: AgentTheme.surfaceText; elide: Text.ElideRight; Layout.fillWidth: true }
                     }
-                    DankTextField {
+                    DTextField {
                         id: renameInput
                         visible: historyRow.editing
                         Layout.fillWidth: true; Layout.preferredHeight: chatRoot.controlSize
@@ -1302,7 +1303,7 @@ Item {
                         opacity: renameRowArea.containsMouse ? 1 : (hArea.containsMouse ? 0.9 : 0.45)
                         Behavior on opacity { NumberAnimation { duration: 100 } }
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: "edit"; size: chatRoot.iconTiny
                             color: renameRowArea.containsMouse ? AgentTheme.primary : AgentTheme.surfaceVariantText
@@ -1331,7 +1332,7 @@ Item {
                         opacity: dropRowArea.containsMouse ? 1 : (hArea.containsMouse ? 0.9 : 0.45)
                         Behavior on opacity { NumberAnimation { duration: 100 } }
 
-                        DankIcon {
+                        DIcon {
                             anchors.centerIn: parent
                             name: "close"; size: chatRoot.iconTiny
                             color: dropRowArea.containsMouse ? (AgentTheme.danger) : AgentTheme.surfaceVariantText
@@ -1514,7 +1515,7 @@ Item {
                     radius: Theme.cornerRadius - Theme.spacingXS
                     color: Theme.withAlpha(AgentTheme.surfaceVariant, 0.25)
                     clip: true
-                    DankFlickable {
+                    DFlickable {
                         anchors.fill: parent
                         contentHeight: permText.implicitHeight + Theme.spacingL
                         boundsBehavior: Flickable.StopAtBounds
@@ -1569,7 +1570,7 @@ Item {
 
 
     // --- Messages container (fills space above input) ---
-    DankFlickable {
+    DFlickable {
         id: messageFlick
         anchors.top: parent.top
         anchors.bottom: inputCard.top
@@ -1654,7 +1655,7 @@ Item {
                     sourceComponent: GlassTint { chat: chatRoot; bubble: toolBubble; color: Theme.withAlpha(AgentTheme.surfaceContainer, chatRoot.glassTint(0.76)) }
                 }
 
-                DankIcon {
+                DIcon {
                     id: toolIcon; name: "build"; color: AgentTheme.warning; size: chatRoot.iconTiny
                     anchors.left: parent.left; anchors.leftMargin: Theme.spacingS + Theme.spacingXXS
                     anchors.verticalCenter: parent.verticalCenter

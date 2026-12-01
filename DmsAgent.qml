@@ -6,6 +6,7 @@ import Quickshell.Io
 import qs.Common
 import qs.Widgets
 import qs.Modules.Plugins
+import qs.DCommon.Widgets
 import "providers.js" as Providers
 
 PluginComponent {
@@ -358,7 +359,7 @@ PluginComponent {
     horizontalBarPill: Component {
         Row {
             spacing: Theme.spacingXS
-            DankIcon {
+            DIcon {
                 visible: AgentService.busy
                 name: "hourglass_top"; color: AgentTheme.warning
                 size: root.iconSize; anchors.verticalCenter: parent.verticalCenter
@@ -381,7 +382,7 @@ PluginComponent {
     verticalBarPill: Component {
         Column {
             spacing: Theme.spacingXXS
-            DankIcon {
+            DIcon {
                 visible: AgentService.busy
                 name: "hourglass_top"; color: AgentTheme.warning
                 size: root.iconSize; anchors.horizontalCenter: parent.horizontalCenter
