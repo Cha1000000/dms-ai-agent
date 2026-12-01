@@ -319,7 +319,7 @@ PluginSettings {
             width: parent.width
             spacing: Theme.spacingM
 
-            DankTextField {
+            DTextField {
                 id: keyField
                 width: parent.width - saveBtn.width - testBtn.width - Theme.spacingM * 2
                 placeholderText: cvcKey.keyStatus === "set"
@@ -328,7 +328,7 @@ PluginSettings {
                 showPasswordToggle: true
                 echoMode: TextInput.Password
             }
-            DankButton {
+            DButton {
                 id: saveBtn
                 text: I18n.t(root.uiLanguage, "settings.cvc.save")
                 onClicked: {
@@ -338,7 +338,7 @@ PluginSettings {
                     keySave.running = true;
                 }
             }
-            DankButton {
+            DButton {
                 id: testBtn
                 text: I18n.t(root.uiLanguage, "settings.cvc.test")
                 onClicked: {
@@ -709,7 +709,7 @@ PluginSettings {
                 color: Theme.surfaceText
                 Layout.fillWidth: true
             }
-            DankButton {
+            DButton {
                 // Opens the form below; without this the section had two
                 // identical "Add" buttons and the header one did nothing.
                 text: I18n.t(root.uiLanguage, "settings.reg.addProvider")
@@ -765,7 +765,7 @@ PluginSettings {
             RowLayout {
                 width: parent.width
                 spacing: Theme.spacingS
-                DankTextField {
+                DTextField {
                     id: formIdField
                     Layout.fillWidth: true
                     placeholderText: I18n.t(root.uiLanguage, "settings.reg.idPlaceholder")
@@ -803,7 +803,7 @@ PluginSettings {
                 color: Theme.withAlpha(Theme.error, 0.9)
             }
 
-            DankTextField {
+            DTextField {
                 id: formTitleField
                 width: parent.width
                 placeholderText: I18n.t(root.uiLanguage, "settings.reg.titlePlaceholder")
@@ -811,7 +811,7 @@ PluginSettings {
                 onTextEdited: regProviders.formTitle = text
             }
 
-            DankTextField {
+            DTextField {
                 id: formCommandField
                 width: parent.width
                 visible: regProviders.formAdapter !== "openai"
@@ -832,7 +832,7 @@ PluginSettings {
                 color: Theme.withAlpha(Theme.error, 0.9)
             }
 
-            DankTextField {
+            DTextField {
                 id: formUrlField
                 width: parent.width
                 visible: regProviders.formAdapter === "openai"
@@ -853,7 +853,7 @@ PluginSettings {
                 color: Theme.withAlpha(Theme.error, 0.9)
             }
 
-            DankTextField {
+            DTextField {
                 id: formKeyField
                 width: parent.width
                 // Only the OpenAI gateway bridge reads a key; an ACP/Codex
@@ -877,14 +877,14 @@ PluginSettings {
 
             Row {
                 spacing: Theme.spacingS
-                DankButton {
+                DButton {
                     text: regProviders.pendingEditId === ""
                           ? I18n.t(root.uiLanguage, "settings.reg.add")
                           : I18n.t(root.uiLanguage, "settings.reg.save")
                     enabled: regProviders.registryLoaded && !regProviders.loadFailed && !saveProc.running && !keyProc.running
                     onClicked: regProviders.submit()
                 }
-                DankButton {
+                DButton {
                     text: I18n.t(root.uiLanguage, "settings.reg.cancel")
                     onClicked: regProviders.cancelForm()
                 }
@@ -903,7 +903,7 @@ PluginSettings {
                 color: Theme.surfaceVariantText
                 font.pixelSize: Theme.fontSizeSmall
             }
-            DankTextEdit {
+            DTextEdit {
                 id: jsonEntry
                 width: parent.width
                 height: 240
@@ -920,12 +920,12 @@ PluginSettings {
             }
             Row {
                 spacing: Theme.spacingS
-                DankButton {
+                DButton {
                     text: I18n.t(root.uiLanguage, "settings.reg.save")
                     enabled: regProviders.registryLoaded && !regProviders.loadFailed && !saveProc.running && !keyProc.running
                     onClicked: regProviders.submitJson()
                 }
-                DankButton {
+                DButton {
                     text: I18n.t(root.uiLanguage, "settings.reg.cancel")
                     onClicked: regProviders.cancelForm()
                 }
@@ -959,11 +959,11 @@ PluginSettings {
                 }
                 Row {
                     spacing: Theme.spacingS
-                    DankButton {
+                    DButton {
                         text: I18n.t(root.uiLanguage, "settings.reg.cancel")
                         onClicked: confirmCommandDialog.visible = false
                     }
-                    DankButton {
+                    DButton {
                         text: I18n.t(root.uiLanguage, "settings.reg.confirm")
                         onClicked: {
                             confirmCommandDialog.visible = false;
@@ -999,11 +999,11 @@ PluginSettings {
                 }
                 Row {
                     spacing: Theme.spacingS
-                    DankButton {
+                    DButton {
                         text: I18n.t(root.uiLanguage, "settings.reg.cancel")
                         onClicked: confirmUrlDialog.visible = false
                     }
-                    DankButton {
+                    DButton {
                         text: I18n.t(root.uiLanguage, "settings.reg.confirm")
                         onClicked: {
                             confirmUrlDialog.visible = false;
@@ -1091,7 +1091,7 @@ PluginSettings {
                             spacing: Theme.spacingS
                             // The everyday action carries the button; JSON and
                             // removal stay quiet links so the eye lands on "Edit".
-                            DankButton {
+                            DButton {
                                 text: I18n.t(root.uiLanguage, "settings.reg.edit")
                                 onClicked: regProviders.startEdit(modelData)
                             }
@@ -1103,7 +1103,7 @@ PluginSettings {
                                     id: jsonRow
                                     anchors.centerIn: parent
                                     spacing: Theme.spacingXXS
-                                    DankIcon { name: "code"; size: Theme.iconSizeSmall; color: jsonArea.containsMouse ? Theme.primary : Theme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter }
+                                    DIcon { name: "code"; size: Theme.iconSizeSmall; color: jsonArea.containsMouse ? Theme.primary : Theme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter }
                                     StyledText { text: I18n.t(root.uiLanguage, "settings.reg.jsonEdit"); font.pixelSize: Theme.fontSizeSmall; color: jsonArea.containsMouse ? Theme.primary : Theme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter }
                                 }
                                 MouseArea {
@@ -1122,7 +1122,7 @@ PluginSettings {
                                     id: delRow
                                     anchors.centerIn: parent
                                     spacing: Theme.spacingXXS
-                                    DankIcon { name: "delete"; size: Theme.iconSizeSmall; color: delArea.containsMouse ? Theme.danger : Theme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter }
+                                    DIcon { name: "delete"; size: Theme.iconSizeSmall; color: delArea.containsMouse ? Theme.danger : Theme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter }
                                     StyledText { text: I18n.t(root.uiLanguage, "settings.reg.remove"); font.pixelSize: Theme.fontSizeSmall; color: delArea.containsMouse ? Theme.danger : Theme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter }
                                 }
                                 MouseArea {
@@ -1171,11 +1171,11 @@ PluginSettings {
                 }
                 Row {
                     spacing: Theme.spacingS
-                    DankButton {
+                    DButton {
                         text: I18n.t(root.uiLanguage, "settings.reg.cancel")
                         onClicked: confirmRemoveDialog.visible = false
                     }
-                    DankButton {
+                    DButton {
                         text: I18n.t(root.uiLanguage, "settings.reg.remove")
                         onClicked: {
                             regProviders.removeProvider(regProviders.confirmRemoveId);
