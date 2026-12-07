@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Speech-to-text for DMS Agent's mic button, via local faster-whisper.
 
-    voice.py transcribe <file.wav>   print {"text": ...} or {"error": ...} as JSON
-    voice.py serve                   run the model server (started on demand)
-    voice.py stop                    ask a running server to exit (frees the model memory)
+    voice.py transcribe <file.wav>              print {"text": ...} or {"error": ...} as JSON
+    voice.py record-utterance <file.wav> [opts] record mic until silence (auto-stop), print JSON
+    voice.py serve                              run the model server (started on demand)
+    voice.py stop                               ask a running server to exit (frees the model memory)
 
 Loading the model takes seconds, so it is kept in a small background server
 that listens on a UNIX socket and exits on its own after IDLE_SECONDS without
@@ -17,13 +18,19 @@ Configuration comes from the plugin settings via environment variables:
     DMS_AGENT_WHISPER_LANG    "auto" or a language code such as "en", "ru"
 """
 
+import argparse
+import array
 import fcntl
 import json
+import math
 import os
+import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
+import wave
 
 DEFAULT_VENV = "~/.local/share/dms-ai-agent/whisper-venv"
 VENV = os.path.expanduser(os.environ.get("DMS_AGENT_WHISPER_VENV") or DEFAULT_VENV)
@@ -204,6 +211,237 @@ def transcribe(path):
     return {"error": f"speech server did not start, see {LOG_PATH}"}
 
 
+# --- silence-based utterance recorder (auto-stop) -----------------------------
+
+VAD_SAMPLE_RATE = 16000
+VAD_CHANNELS = 1
+VAD_SAMPLE_WIDTH = 2  # s16le
+VAD_CHUNK_MS = 50
+
+
+def pcm_rms(chunk_bytes):
+    """Compute AC root-mean-square amplitude (0..32768) with DC offset removed."""
+    usable = len(chunk_bytes) - (len(chunk_bytes) % 2)
+    if usable <= 0:
+        return 0.0
+    samples = array.array("h")
+    samples.frombytes(chunk_bytes[:usable])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    n = len(samples)
+    mean = sum(samples) / n
+    total_sq = sum((s - mean) * (s - mean) for s in samples)
+    return math.sqrt(total_sq / n)
+
+
+def _read_exact(stream, size):
+    buf = bytearray()
+    while len(buf) < size:
+        piece = stream.read(size - len(buf))
+        if not piece:
+            break
+        buf.extend(piece)
+    return bytes(buf)
+
+
+def record_pcm_until_silence(
+    stream,
+    out_wav_path,
+    *,
+    silence_ms=1500,
+    startup_ms=5000,
+    max_ms=60000,
+    calib_ms=250,
+    min_threshold=280.0,
+    noise_multiplier=2.0,
+    speech_confirm_ms=150,
+    fixed_threshold=0.0,
+    cancel_event=None,
+    sample_rate=VAD_SAMPLE_RATE,
+    chunk_ms=VAD_CHUNK_MS,
+):
+    """Read raw 16 kHz mono s16le PCM from stream until speech ends with silence."""
+    chunk_bytes = int(sample_rate * chunk_ms / 1000) * VAD_SAMPLE_WIDTH
+    frames = bytearray()
+    calib_values = []
+    has_fixed = bool(fixed_threshold and fixed_threshold > 0)
+    ambient = 0.0
+    threshold = float(fixed_threshold) if has_fixed else float(min_threshold)
+    calibrated = has_fixed
+
+    total_ms = 0
+    speech_detected = False
+    active_speech_ms = 0
+    trailing_silence_ms = 0
+    peak_rms = 0.0
+    loud_start_ms = 0
+    reason = "eof"
+
+    while total_ms < max_ms:
+        if cancel_event is not None and cancel_event.is_set():
+            reason = "cancelled"
+            break
+
+        chunk = _read_exact(stream, chunk_bytes)
+        if not chunk:
+            reason = "cancelled" if (cancel_event is not None and cancel_event.is_set()) else "eof"
+            break
+
+        frames.extend(chunk)
+        actual_ms = int(round((len(chunk) / VAD_SAMPLE_WIDTH) * 1000.0 / sample_rate))
+        total_ms += actual_ms
+        rms = pcm_rms(chunk)
+        if rms > peak_rms:
+            peak_rms = rms
+
+        if not calibrated:
+            calib_values.append(rms)
+            if rms >= min_threshold:
+                loud_start_ms += actual_ms
+            if total_ms >= calib_ms:
+                sorted_c = sorted(calib_values)
+                ambient = sorted_c[len(sorted_c) // 2] if sorted_c else 0.0
+                calib_high = sorted_c[-1] if sorted_c else 0.0
+                threshold = max(
+                    float(min_threshold),
+                    ambient * float(noise_multiplier),
+                    calib_high * 1.35,
+                )
+                calibrated = True
+            # Still calibrating: never count ambient room noise as speech yet.
+            continue
+
+        if not has_fixed:
+            if ambient > 0.0 and rms < ambient * 0.55:
+                # Sharp drop well below the initial floor means the user started
+                # speaking immediately during calibration; drop ambient fast and
+                # mark the loud start as confirmed speech.
+                ambient = ambient * 0.35 + rms * 0.65
+                threshold = max(float(min_threshold), ambient * float(noise_multiplier))
+                if not speech_detected and loud_start_ms >= speech_confirm_ms and peak_rms >= threshold * 1.8:
+                    speech_detected = True
+            elif not speech_detected and rms < threshold:
+                # Slowly track steady mic noise / AGC drift while waiting for speech.
+                ambient = ambient * 0.88 + rms * 0.12
+                threshold = max(float(min_threshold), ambient * float(noise_multiplier))
+
+        if rms >= threshold:
+            active_speech_ms += actual_ms
+            trailing_silence_ms = 0
+            if active_speech_ms >= speech_confirm_ms:
+                speech_detected = True
+        else:
+            if not speech_detected:
+                active_speech_ms = 0
+            else:
+                trailing_silence_ms += actual_ms
+
+        if speech_detected and trailing_silence_ms >= silence_ms:
+            reason = "silence"
+            break
+        if not speech_detected and total_ms >= startup_ms:
+            reason = "no_speech"
+            break
+    else:
+        reason = "max_duration"
+
+    # Stream ended (EOF, max_duration, or manual Stop/cancel) while continuous
+    # loud speech was active right from 0 ms without a trailing silence drop.
+    if (
+        reason in ("eof", "max_duration", "cancelled")
+        and not speech_detected
+        and loud_start_ms >= speech_confirm_ms
+        and peak_rms >= max(min_threshold * 2.0, 2400.0)
+    ):
+        speech_detected = True
+
+    out_abs = os.path.abspath(out_wav_path)
+    parent = os.path.dirname(out_abs)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with wave.open(out_abs, "wb") as wf:
+        wf.setnchannels(VAD_CHANNELS)
+        wf.setsampwidth(VAD_SAMPLE_WIDTH)
+        wf.setframerate(sample_rate)
+        wf.writeframes(bytes(frames))
+
+    return {
+        "ok": True,
+        "path": out_abs,
+        "speech_detected": speech_detected,
+        "reason": reason,
+        "duration_ms": total_ms,
+        "threshold": round(threshold, 1),
+    }
+
+
+def record_utterance(
+    out_wav_path,
+    *,
+    target="",
+    silence_ms=1500,
+    startup_ms=5000,
+    max_ms=60000,
+    threshold=0.0,
+):
+    """Capture microphone audio via pw-record --raw and auto-stop on silence."""
+    cmd = [
+        "pw-record",
+        "--raw",
+        "--format", "s16",
+        "--rate", str(VAD_SAMPLE_RATE),
+        "--channels", str(VAD_CHANNELS),
+    ]
+    if target:
+        cmd.extend(["--target", target])
+    cmd.append("-")
+
+    cancel_event = threading.Event()
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+
+    def _on_signal(_signum, _frame):
+        cancel_event.set()
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    prev_term = signal.signal(signal.SIGTERM, _on_signal)
+    prev_int = signal.signal(signal.SIGINT, _on_signal)
+    try:
+        assert proc.stdout is not None
+        return record_pcm_until_silence(
+            proc.stdout,
+            out_wav_path,
+            silence_ms=silence_ms,
+            startup_ms=startup_ms,
+            max_ms=max_ms,
+            fixed_threshold=threshold,
+            cancel_event=cancel_event,
+        )
+    finally:
+        signal.signal(signal.SIGTERM, prev_term)
+        signal.signal(signal.SIGINT, prev_int)
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
 if __name__ == "__main__":
     action = sys.argv[1] if len(sys.argv) > 1 else ""
     if action == "serve":
@@ -215,6 +453,27 @@ if __name__ == "__main__":
             result = transcribe(sys.argv[2])
         except Exception as error:
             result = {"error": str(error)}
+        print(json.dumps(result, ensure_ascii=False))
+    elif action == "record-utterance":
+        parser = argparse.ArgumentParser(prog="voice.py record-utterance")
+        parser.add_argument("out_wav")
+        parser.add_argument("--target", default="")
+        parser.add_argument("--silence-ms", type=int, default=1500)
+        parser.add_argument("--startup-ms", type=int, default=5000)
+        parser.add_argument("--max-ms", type=int, default=60000)
+        parser.add_argument("--threshold", type=float, default=0.0)
+        opts = parser.parse_args(sys.argv[2:])
+        try:
+            result = record_utterance(
+                opts.out_wav,
+                target=opts.target,
+                silence_ms=opts.silence_ms,
+                startup_ms=opts.startup_ms,
+                max_ms=opts.max_ms,
+                threshold=opts.threshold,
+            )
+        except Exception as error:
+            result = {"ok": False, "error": str(error)}
         print(json.dumps(result, ensure_ascii=False))
     else:
         print(__doc__.strip(), file=sys.stderr)

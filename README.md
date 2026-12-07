@@ -30,7 +30,7 @@ original has not changed since April 2026, and nothing is merged from it automat
 | History | always empty (path hardcoded to the author's home) | lists and resumes your agent chats |
 | Monitors | chat always opened on the first monitor | a pill on every bar, chat opens where you clicked |
 | Hotkey | manual edit of the niri config | set in plugin settings, opens on the focused monitor |
-| Voice | — | mic button, local Whisper (GPU or CPU), nothing leaves your machine |
+| Voice | — | mic button with adaptive silence auto-stop, two-way voice dialog (with 5 s follow-up window), local Whisper STT and Silero v5 / Edge / Piper TTS speech output |
 | Transcribing others | — | a second button listens to the speakers, for the far side of a call your mic cannot hear |
 | Showing the agent your screen | — | attach shots of the focused window to a message; the agent reads them |
 | Attachments | — | paperclip opens the desktop's own file chooser; attach any file to a message |
@@ -59,8 +59,8 @@ original has not changed since April 2026, and nothing is merged from it automat
   settings.
 - `python3`, `bash`; `git` for installing and the optional update notice (DMS itself installs plugins
   with it)
-- Voice input: PipeWire (`pw-record`) and ~0.5–2 GB of disk for the Whisper model;
-  an NVIDIA GPU makes it near-instant but is not required
+- Voice input & speech output (TTS): PipeWire (`pw-record`, `pw-play`), `ffmpeg` (for Edge TTS MP3 decoding), and ~0.5–2 GB of disk for the Whisper model plus ~60 MB per local Piper voice;
+  an NVIDIA GPU makes Whisper near-instant (Piper runs strictly on CPU, 0 MB VRAM)
 - The "attach a screenshot of the active window" button needs niri (it is the only compositor
   here that can capture a single window); the picture is read through DMS's own clipboard, so
   `wl-clipboard` is not needed
@@ -89,7 +89,9 @@ run again to update.
 | `--hotkey KEY` | niri hotkey for the chat, e.g. `Mod+Space`; none by default |
 | `--no-voice` | skip the voice input setup |
 | `--voice-venv PATH` | reuse an existing venv that already has `faster-whisper` |
-| `--no-model` | don't pre-download the Whisper model (it downloads on first use) |
+| `--no-tts` | skip the speech output setup (`piper-tts` / `edge-tts` venv & Piper voice) |
+| `--speech-venv PATH` | reuse an existing venv that already has `piper-tts` and `edge-tts` |
+| `--no-model` | don't pre-download the Whisper/Piper models (Whisper downloads on first use) |
 
 Then, in DMS:
 
@@ -117,13 +119,21 @@ Then, in DMS:
 | Custom colors | off | overrides the key colors of the chosen theme: accent, panel and bubbles, text, borders, and the two ends of the neon gradient |
 | Advanced: edit every color | off | one color per role of the theme; wins over the key colors. Turn a switch off to go back to the theme |
 | Working directory | empty | where the agent starts, like `claude` run in a terminal there (that folder's `CLAUDE.md` and project settings apply). Empty = a private folder, `~/.local/state/dms-agent`. Each folder has its own chats and history; changing it starts a new chat. The folder button in the chat also lists the last 8 folders you applied, one click switches to one |
-| Permissions | Ask first | *Ask first*: Allow / Deny dialog before each command or file change; *No confirmation*: runs everything immediately (`--dangerously-skip-permissions`). Kept per provider: a visit to one that cannot ask never changes the choice for the others |
+| Permissions | No confirmation | *No confirmation* (default): runs immediately (`--dangerously-skip-permissions`); *Ask first*: Allow / Deny dialog before each command or file change. Kept per provider |
 | Update notice | off | once per boot, check this repository and notify when a newer version exists; installs nothing |
 | Whisper Model | `Auto` | `large-v3-turbo` on an NVIDIA GPU, `small` on CPU |
 | Microphone | System default | dropdown of the capture devices PipeWire knows, under the names the audio settings show |
 | Language | `auto` | speech recognition **and** interface language; a fixed code is also more accurate for short phrases |
 | Warm up on open | off | load the speech model whenever the chat opens (~900 MB while it is open) so the first dictation is not clipped |
 | Whisper venv | installer's | path to a venv with `faster-whisper` |
+| Microphone button mode | `Dictate` | *Dictate*: mic button dictates into the input field and a separate waveform button launches two-way voice dialog; *Voice dialog*: the mic button itself runs auto-stop → send → TTS |
+| Voice dialog hotkey (niri) | none | niri key combo (e.g. `Mod+Shift+V`) that opens the chat and immediately starts listening (`dms ipc call dmsAgent startVoiceDialog`) |
+| Auto-stop on silence | on | stops microphone recording automatically after a configurable pause (800–3000 ms, default 1500 ms) using adaptive room noise calibration; speaker capture always stays manual |
+| Follow-up listening window | on | after Jarvis finishes speaking in voice dialog, automatically listens for 5 seconds so you can reply without clicking |
+| Speech engine (TTS) | `Silero v5` | *Silero v5* (100% offline on CPU, 48 kHz, 0 MB VRAM, native Russian stress), *Edge TTS* (online Microsoft neural voices with automatic fallback to Silero v5), *Piper* (lightweight offline CPU), or *Off* |
+| When to speak replies | `Voice dialog only` | speak only during voice dialog (default), always, or manually via the speaker button on each assistant bubble |
+| Voice & speed | `eugene`, `100%` | Silero v5 (`eugene`, `xenia`, `aidar`, `baya`, `kseniya`), Edge (`ru-RU-DmitryNeural`, …), or local Piper `.onnx` models; speech rate `75–150%` plus a **Test voice** button |
+| Speech venv | installer's | path to the isolated venv with `piper-tts` and `edge-tts` (`~/.local/share/dms-ai-agent/speech-venv`) |
 
 ### Providers
 
@@ -202,19 +212,28 @@ key. A new value from the settings is checked with `niri validate` before it rep
 a typo never breaks your running config. On other compositors, bind
 `dms ipc call dmsAgent toggle` yourself.
 
-### Voice input
+### Voice input, voice dialog and speech output (TTS)
 
-Click the mic, speak, click again: the text is inserted at the cursor so you can fix it before
-sending. `Esc` cancels. Recording continues in 2-minute chunks; each chunk is transcribed in the
-background and its text is appended to the input field. Stop recording manually, or let it
-continue as long as needed.
+Click the mic, speak, and either pause for ~1.5 s (when **Auto-stop on silence** is enabled) or click
+Stop: in **Dictate** mode the text is inserted at the cursor so you can edit it before sending.
+`Esc` cancels recording (or interrupts speech playback without closing the chat). Turning off
+auto-stop keeps the classic 2-minute chunked manual recording; speaker capture always uses the
+manual chunked pipeline.
 
-Speech is recognized locally by [faster-whisper](https://github.com/SYSTRAN/faster-whisper). The
-model is loaded by a small background server on first use and unloaded after 10 idle minutes, so
-the first phrase takes a couple of seconds and the next ones are near-instant. Turn on
-**Warm up on open** in the settings to load the model whenever the chat opens instead (and stop it
-when the chat closes). Logs:
-`$XDG_RUNTIME_DIR/dms-agent-voice.log`.
+For hands-free two-way **voice dialog**, click the waveform button (or switch the mic button to
+*Voice dialog* mode in settings, or bind a **Voice dialog hotkey** to
+`dms ipc call dmsAgent startVoiceDialog`): Jarvis listens until silence, submits the prompt with a
+concise spoken-style hint, streams completed sentences into `tts.py` as soon as they arrive (stripping
+Markdown and skipping raw code blocks), and optionally opens a 5-second follow-up listening window
+after finishing speech. Click the speaker button on the toolbar (or press `Esc`, or start speaking
+again) to interrupt playback immediately; each assistant bubble also has a compact speaker chip to
+read that reply aloud.
+
+Speech-to-text runs locally via [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+(`voice.py`, logs at `$XDG_RUNTIME_DIR/dms-agent-voice.log`). Text-to-speech runs through a small
+background daemon (`tts.py`, logs at `$XDG_RUNTIME_DIR/dms-agent-tts.log`) using local CPU
+**Silero v5** (`v5_6_ru.pt`, 48 kHz, 0 MB VRAM, warm model cache with 10-minute idle exit) by
+default, with optional `edge-tts` (auto-fallback to Silero v5) and lightweight `piper-tts`.
 
 ### Transcribing what you hear
 

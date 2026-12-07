@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import "i18n.js" as I18n
 import "providers.js" as Providers
+import "tts_stream.js" as TtsStream
 
 Singleton {
     id: root
@@ -157,7 +158,7 @@ Singleton {
     }
     // "confirm": the agent asks before every action that needs a permission, and the chat
     // shows an Allow / Deny dialog. "auto": no questions asked (--dangerously-skip-permissions).
-    property string permissionMode: "confirm"
+    property string permissionMode: "auto"
     // The mode chosen per provider, keyed by provider id: a provider without
     // the permission handshake runs unattended, but that visit must not
     // downgrade the Ask-first choice for the next one.
@@ -340,7 +341,7 @@ Singleton {
         // for the others.
         var savedMode = permissionModes[providerId];
         permissionMode = !providerCanAskFirst ? "auto"
-                        : (savedMode !== undefined ? savedMode : "confirm");
+                        : (savedMode !== undefined ? savedMode : "auto");
         // Restore this provider's own last model; a foreign id would be
         // rejected by --model. A first visit keeps the current one — the
         // refreshModels() fallback then picks from the new catalog. Saved here
@@ -436,6 +437,39 @@ Singleton {
     property string voiceModel: "auto"
     property string voiceLanguage: "auto"
     property string voiceVenv: ""
+    property string voiceMicMode: "dictate"     // dictate | dialog
+    property string voiceDialogHotkey: ""
+    property bool voiceSilenceStop: true
+    property int voiceSilenceMs: 1500
+    property bool voiceFollowUp: true
+    property int voiceFollowUpMs: 5000
+
+    // --- Text-to-Speech (TTS) ---
+    property string ttsBackend: "silero"        // silero | edge | piper | off
+    property string ttsAutoMode: "voice"        // voice | always | manual
+    property string ttsSileroVoice: "eugene"
+    property string ttsEdgeVoice: "ru-RU-DmitryNeural"
+    property string ttsPiperVoice: "ru_RU-ruslan-medium"
+    property int ttsSpeedPercent: 100
+    property string speechVenv: ""
+    property bool ttsMuted: false
+    property bool ttsSpeaking: false
+    property double ttsSpeakingMsgTimestamp: 0
+    property string ttsActiveEngine: ""
+    readonly property string ttsScript: decodeURIComponent(String(Qt.resolvedUrl("tts.py")).replace(/^file:\/\//, ""))
+
+    property bool voiceDialogActive: false
+    property bool voiceFollowUpListening: false
+    property int voiceFollowUpRemaining: 5
+    property bool _currentTurnVoice: false
+    property bool _ttsManuallyStopped: false
+    property bool _ttsPendingStream: false
+    property var _ttsBuffer: null
+    property bool _ttsStreamHadText: false
+    property int _ttsInFlightEnqueues: 0
+    property var _utteranceProc: null
+    property bool _utteranceAutoSubmit: false
+    property bool _utteranceFollowUp: false
 
     property bool busy: false
     property string statusText: tr("status.ready")
@@ -512,17 +546,198 @@ Singleton {
         }
     }
 
+    Component {
+        id: utteranceRunner
+        Process {
+            id: uttProc
+            property string wavPath: ""
+            property int startupMs: 5000
+            property bool autoSubmit: false
+            property bool isFollowUp: false
+            command: {
+                var cmd = ["python3", root.voiceScript, "record-utterance", wavPath,
+                           "--silence-ms", String(root.voiceSilenceMs),
+                           "--startup-ms", String(startupMs)];
+                if (root.voiceDevice !== "") cmd.push("--target", root.voiceDevice);
+                return cmd;
+            }
+            stdout: StdioCollector {
+                onStreamFinished: {
+                    if (root._utteranceProc === uttProc) root._onUtteranceFinished(text, uttProc);
+                }
+            }
+            stderr: StdioCollector {}
+            onExited: {
+                if (root._utteranceProc === uttProc) root._onUtteranceExited(uttProc);
+                uttProc.destroy();
+            }
+        }
+    }
+
+    Component {
+        id: ttsSpeaker
+        Process {
+            id: ttsProc
+            property string shellCmd: ""
+            property string inputText: ""
+            property var onDone: null
+            stdinEnabled: true
+            command: ["bash", "-lc", shellCmd]
+            onStarted: {
+                write(inputText);
+                stdinEnabled = false;
+            }
+            stdout: StdioCollector {
+                onStreamFinished: { if (ttsProc.onDone) ttsProc.onDone(text); }
+            }
+            stderr: StdioCollector {}
+            onExited: { ttsProc.destroy(); }
+        }
+    }
+
     Timer {
         id: voiceTicker
         interval: 1000; repeat: true
         running: root.voiceState === "recording"
         onTriggered: {
             root.voiceSeconds += 1;
-            root.voiceCurrentChunkSeconds += 1;
-            if (root.voiceCurrentChunkSeconds >= root.voiceChunkDuration) {
-                root._rotateChunk();
+            if (root.voiceFollowUpListening && root.voiceFollowUpRemaining > 0) {
+                root.voiceFollowUpRemaining = Math.max(0, root.voiceFollowUpRemaining - 1);
+            }
+            if (root._recProcess) {
+                root.voiceCurrentChunkSeconds += 1;
+                if (root.voiceCurrentChunkSeconds >= root.voiceChunkDuration) {
+                    root._rotateChunk();
+                }
             }
         }
+    }
+
+    Timer {
+        id: ttsStatusTimer
+        interval: 400; repeat: true
+        running: root.ttsSpeaking
+        onTriggered: root._pollTtsStatus()
+    }
+
+    function _ttsEnvPrefix() {
+        var env = "";
+        if (speechVenv && speechVenv.trim() !== "")
+            env += "DMS_AGENT_SPEECH_VENV=" + shellQuote(speechVenv.trim()) + " ";
+        if (ttsPiperVoice && ttsPiperVoice.trim() !== "")
+            env += "DMS_AGENT_TTS_FALLBACK_PIPER=" + shellQuote(ttsPiperVoice.trim()) + " ";
+        return env;
+    }
+
+    function _effectiveTtsVoice() {
+        if (ttsBackend === "edge") return ttsEdgeVoice || "ru-RU-DmitryNeural";
+        if (ttsBackend === "piper") return ttsPiperVoice || "ru_RU-ruslan-medium";
+        return ttsSileroVoice || "eugene";
+    }
+
+    function _ttsEngineDisplay(id) {
+        if (id === "silero") return "Silero v5";
+        if (id === "edge") return "Edge TTS";
+        return "Piper";
+    }
+
+    function _effectiveTtsLang() {
+        return uiLanguage === "en" ? "en" : "ru";
+    }
+
+    function shouldAutoSpeak(fromVoice) {
+        if (ttsBackend === "off" || ttsMuted) return false;
+        if (ttsAutoMode === "always") return true;
+        if (ttsAutoMode === "voice") return !!fromVoice;
+        return false;
+    }
+
+    function toggleTtsMute() {
+        if (ttsSpeaking) {
+            stopTts(true);
+            return;
+        }
+        ttsMuted = !ttsMuted;
+        settingChosen("ttsMuted", ttsMuted);
+    }
+
+    function _enqueueTtsRaw(text, msgTimestamp) {
+        if (!text || !String(text).trim() || ttsBackend === "off") return;
+        var speed = Math.max(0.5, Math.min(2.0, (Number(ttsSpeedPercent) || 100) / 100.0));
+        var cmd = _ttsEnvPrefix()
+            + "python3 " + shellQuote(ttsScript) + " speak"
+            + " --backend " + shellQuote(ttsBackend)
+            + " --voice " + shellQuote(_effectiveTtsVoice())
+            + " --fallback-voice " + shellQuote(ttsSileroVoice || "eugene")
+            + " --speed " + shellQuote(speed.toFixed(2))
+            + " --lang " + shellQuote(_effectiveTtsLang())
+            + " -";
+        _ttsInFlightEnqueues += 1;
+        ttsSpeaking = true;
+        if (msgTimestamp !== undefined) ttsSpeakingMsgTimestamp = msgTimestamp;
+        ttsActiveEngine = _ttsEngineDisplay(ttsBackend);
+        var p = ttsSpeaker.createObject(root, {
+            shellCmd: cmd,
+            inputText: String(text),
+            onDone: function(output) {
+                root._ttsInFlightEnqueues = Math.max(0, root._ttsInFlightEnqueues - 1);
+                try {
+                    var res = JSON.parse(String(output).trim());
+                    if (!res.ok && res.error) {
+                        root.voiceError = String(res.error);
+                        if (root._ttsInFlightEnqueues === 0) root.ttsSpeaking = false;
+                    }
+                } catch (e) {}
+            }
+        });
+        p.running = true;
+    }
+
+    function speakMessage(text, msgTimestamp) {
+        if (!text || !String(text).trim() || ttsBackend === "off") return;
+        _ttsManuallyStopped = false;
+        _currentTurnVoice = false;
+        _ttsPendingStream = false;
+        ttsSpeakingMsgTimestamp = msgTimestamp || 0;
+        var cmdStop = _ttsEnvPrefix() + "python3 " + shellQuote(ttsScript) + " stop";
+        runQuietExit(cmdStop, function() {
+            _enqueueTtsRaw(text, msgTimestamp || 0);
+        });
+    }
+
+    function stopTts(manual) {
+        if (manual) _ttsManuallyStopped = true;
+        _ttsPendingStream = false;
+        _ttsBuffer = null;
+        ttsSpeaking = false;
+        ttsSpeakingMsgTimestamp = 0;
+        ttsActiveEngine = "";
+        runQuietExit(_ttsEnvPrefix() + "python3 " + shellQuote(ttsScript) + " stop", function() {});
+    }
+
+    function _pollTtsStatus() {
+        if (_ttsInFlightEnqueues > 0 || (busy && _ttsPendingStream)) return;
+        runQuietExit(_ttsEnvPrefix() + "python3 " + shellQuote(ttsScript) + " status", function(output) {
+            if (!root.ttsSpeaking) return;
+            var st = null;
+            try { st = JSON.parse(String(output).trim()); } catch (e) {}
+            if (!st) return;
+            if (st.backend) {
+                root.ttsActiveEngine = root._ttsEngineDisplay(st.backend);
+            }
+            if (!st.speaking && (!st.queued || st.queued <= 0) && root._ttsInFlightEnqueues === 0 && !(root.busy && root._ttsPendingStream)) {
+                root.ttsSpeaking = false;
+                root.ttsSpeakingMsgTimestamp = 0;
+                root.ttsActiveEngine = "";
+                if (root._currentTurnVoice && root.voiceFollowUp && root.popoutVisible
+                        && !root.busy && !root._ttsManuallyStopped && root.voiceState === "idle") {
+                    root._currentTurnVoice = false;
+                    root.startVoiceDialog(true);
+                } else {
+                    root._currentTurnVoice = false;
+                }
+            }
+        });
     }
 
     function startVoice(source) {
@@ -531,7 +746,10 @@ Singleton {
         // hidden for them). The recognition itself lands in the input field,
         // and Send is Stop until the run ends.
         if ((busy && !(providerOrClaude.caps && providerOrClaude.caps.stdinEnabled)) || voiceState !== "idle") return;
+        if (ttsSpeaking) stopTts(true);
         voiceSource = source === "output" ? "output" : "mic";
+        voiceDialogActive = false;
+        voiceFollowUpListening = false;
         voiceError = "";
         voiceSeconds = 0;
         voiceCurrentChunkSeconds = 0;
@@ -539,8 +757,124 @@ Singleton {
         voiceChunkQueue = [];
         voiceSessionStarted = true;
         _recCancelled = false;
-        _startChunk();
+
+        // Speaker capture (calls/meetings) and manual dictation keep the
+        // original 2-minute chunked pw-record pipeline intact.
+        if (voiceSource === "mic" && voiceSilenceStop) {
+            _startUtterance(false, false);
+        } else {
+            _startChunk();
+        }
         voiceState = "recording";
+    }
+
+    function startVoiceDialog(isFollowUp) {
+        if (busy || voiceState !== "idle") return;
+        if (ttsSpeaking) stopTts(true);
+        voiceSource = "mic";
+        voiceDialogActive = true;
+        voiceFollowUpListening = !!isFollowUp;
+        voiceFollowUpRemaining = Math.max(1, Math.round(voiceFollowUpMs / 1000));
+        voiceError = "";
+        voiceSeconds = 0;
+        voiceCurrentChunkSeconds = 0;
+        voiceChunkIndex = 0;
+        voiceChunkQueue = [];
+        voiceSessionStarted = true;
+        _recCancelled = false;
+        if (voiceSilenceStop || isFollowUp) {
+            _startUtterance(true, !!isFollowUp);
+        } else {
+            _utteranceAutoSubmit = true;
+            _utteranceFollowUp = false;
+            _startChunk();
+        }
+        voiceState = "recording";
+    }
+
+    function _startUtterance(autoSubmit, isFollowUp) {
+        var wavPath = voiceWav + "-utt-" + Date.now() + ".wav";
+        _utteranceAutoSubmit = !!autoSubmit;
+        _utteranceFollowUp = !!isFollowUp;
+        var startup = isFollowUp ? voiceFollowUpMs : 5000;
+        var p = utteranceRunner.createObject(root, {
+            wavPath: wavPath,
+            startupMs: startup,
+            autoSubmit: !!autoSubmit,
+            isFollowUp: !!isFollowUp
+        });
+        _utteranceProc = p;
+        p.running = true;
+    }
+
+    function _onUtteranceFinished(output, proc) {
+        if (_utteranceProc !== proc) return;
+        _utteranceProc = null;
+        var wasFollowUp = proc.isFollowUp;
+        var autoSubmit = proc.autoSubmit;
+        voiceFollowUpListening = false;
+
+        if (_recCancelled) {
+            _recCancelled = false;
+            voiceDialogActive = false;
+            voiceState = "idle";
+            runQuietExit("rm -f " + shellQuote(proc.wavPath), function() {});
+            return;
+        }
+
+        var res = {};
+        try { res = JSON.parse(String(output).trim()); } catch (e) {}
+        if (!res.ok) {
+            voiceDialogActive = false;
+            voiceState = "idle";
+            voiceError = res.error ? String(res.error) : tr("error.micUnavailable");
+            runQuietExit("rm -f " + shellQuote(proc.wavPath), function() {});
+            return;
+        }
+        if (!res.speech_detected) {
+            voiceDialogActive = false;
+            voiceState = "idle";
+            if (!wasFollowUp) voiceError = tr("error.noSpeech");
+            runQuietExit("rm -f " + shellQuote(proc.wavPath), function() {});
+            return;
+        }
+
+        voiceState = "transcribing";
+        var env = "DMS_AGENT_WHISPER_MODEL=" + shellQuote(voiceModel)
+            + " DMS_AGENT_WHISPER_LANG=" + shellQuote(voiceLanguage)
+            + " DMS_AGENT_WHISPER_VENV=" + shellQuote(voiceVenv)
+            + " DMS_AGENT_WHISPER_IDLE=7200 ";
+        runQuietExit(env + "python3 " + shellQuote(voiceScript) + " transcribe " + shellQuote(proc.wavPath)
+                + "; rm -f " + shellQuote(proc.wavPath), function(tOut) {
+            var trRes = {};
+            try { trRes = JSON.parse(String(tOut).trim()); } catch (e) {}
+            voiceState = "idle";
+            voiceDialogActive = false;
+            if (trRes.text && String(trRes.text).trim() !== "") {
+                var clean = String(trRes.text).trim();
+                if (autoSubmit) {
+                    sendMessage(clean, true);
+                } else {
+                    voiceTextReady(clean, true);
+                }
+            } else if (trRes.error) {
+                voiceError = String(trRes.error);
+            } else if (!wasFollowUp) {
+                voiceError = tr("error.noSpeech");
+            }
+        });
+    }
+
+    function _onUtteranceExited(proc) {
+        // Fallback if stdout never emitted valid JSON (e.g. unexpected crash).
+        if (_utteranceProc !== proc) return;
+        _utteranceProc = null;
+        voiceFollowUpListening = false;
+        voiceDialogActive = false;
+        if (!_recCancelled) voiceError = tr("error.micUnavailable");
+        _recCancelled = false;
+        voiceState = "idle";
+        runQuietExit("rm -f " + shellQuote(proc.wavPath), function() {});
     }
 
     function _startChunk() {
@@ -570,7 +904,15 @@ Singleton {
     }
 
     function stopVoice() {
-        if (voiceState !== "recording" || !_recProcess) return;
+        if (voiceState !== "recording") return;
+        if (_utteranceProc) {
+            // Stop manually: send SIGTERM so voice.py closes a valid WAV and
+            // _onUtteranceFinished transcribes whatever was spoken so far.
+            _recCancelled = false;
+            _utteranceProc.signal(15);
+            return;
+        }
+        if (!_recProcess) return;
         
         // Финализируем последний чанк
         var currentPath = voiceWav + "-" + voiceChunkIndex;
@@ -584,9 +926,15 @@ Singleton {
     }
 
     function cancelVoice() {
-        if (voiceState !== "recording" || !_recProcess) return;
+        if (voiceState !== "recording") return;
         _recCancelled = true;
-        _recProcess.signal(15);
+        voiceFollowUpListening = false;
+        voiceDialogActive = false;
+        if (_utteranceProc) {
+            _utteranceProc.signal(15);
+            return;
+        }
+        if (_recProcess) _recProcess.signal(15);
     }
 
     function warmupVoice() {
@@ -679,8 +1027,14 @@ Singleton {
             try { result = JSON.parse(String(output).trim()); } catch(e) {}
             
             if (result.text) {
-                // Вызываем сигнал с флагом первого чанка
-                voiceTextReady(result.text, isFirstChunk);
+                if (voiceDialogActive && _utteranceAutoSubmit) {
+                    voiceDialogActive = false;
+                    _utteranceAutoSubmit = false;
+                    sendMessage(String(result.text).trim(), true);
+                } else {
+                    // Вызываем сигнал с флагом первого чанка
+                    voiceTextReady(result.text, isFirstChunk);
+                }
             }
             
             // Следующий чанк
@@ -783,20 +1137,28 @@ Singleton {
         });
     }
 
-    // --- Hotkey ---
-    // niri binds live in the compositor config, so the setting is written to a
-    // small include file by keybind.sh. Applied only when the setting was
-    // actually set, otherwise the file install.sh created is left alone.
+    // --- Hotkeys ---
+    // niri binds live in the compositor config, so the settings are written to a
+    // small include file by keybind.sh. Applied only when a setting was actually
+    // set, otherwise the file install.sh created is left alone.
     property var _appliedHotkey: null
+    property var _appliedVoiceHotkey: null
 
-    function applyHotkey(key) {
-        if (key === _appliedHotkey) return;
-        _appliedHotkey = key;
-        run(shellQuote(keybindScript) + " " + shellQuote(key) + " 2>&1", function(output) {
+    function applyHotkeys(chatKey, voiceKey) {
+        var cKey = chatKey !== undefined && chatKey !== null ? String(chatKey) : "";
+        var vKey = voiceKey !== undefined && voiceKey !== null ? String(voiceKey) : "";
+        if (cKey === _appliedHotkey && vKey === _appliedVoiceHotkey) return;
+        _appliedHotkey = cKey;
+        _appliedVoiceHotkey = vKey;
+        run(shellQuote(keybindScript) + " " + shellQuote(cKey) + " " + shellQuote(vKey) + " 2>&1", function(output) {
             var text = String(output).trim();
             if (text !== "" && !/^hotkey:/m.test(text))
                 runQuietExit("dms notify --app 'DMS AI Agent' 'Hotkey not applied' " + shellQuote(text.substring(0, 200)), function() {});
         });
+    }
+
+    function applyHotkey(key) {
+        applyHotkeys(key, voiceDialogHotkey);
     }
 
     // --- Chat panel across monitors ---
@@ -872,6 +1234,20 @@ Singleton {
                 if (root.visibleScreen === "") root.showPanelOn("*");
             });
             return "opened";
+        }
+        function startVoiceDialog(): string {
+            if (root.visibleScreen === "") {
+                root.runQuietExit("niri msg -j focused-output 2>/dev/null", function(output) {
+                    var name = "";
+                    try { name = JSON.parse(String(output)).name || ""; } catch(e) {}
+                    if (name) root.showPanelOn(name);
+                    if (root.visibleScreen === "") root.showPanelOn("*");
+                    root.startVoiceDialog(false);
+                });
+            } else {
+                root.startVoiceDialog(false);
+            }
+            return "listening";
         }
     }
 
@@ -1166,8 +1542,14 @@ Singleton {
     }
 
     // --- Send message ---
-    function sendMessage(text) {
+    function sendMessage(text, fromVoice) {
         if (busy || !text.trim()) return;
+        if (ttsSpeaking) stopTts(true);
+        _currentTurnVoice = !!fromVoice;
+        _ttsManuallyStopped = false;
+        _ttsPendingStream = shouldAutoSpeak(_currentTurnVoice);
+        _ttsBuffer = _ttsPendingStream ? TtsStream.createBuffer(25) : null;
+        _ttsStreamHadText = false;
         addMessage("user", text);
         busy = true;
         var request = ++_requestId;
@@ -1326,6 +1708,8 @@ Singleton {
 
     function cancelRequest() {
         if (loadingSession) return;
+        if (ttsSpeaking || _ttsPendingStream) stopTts(true);
+        _currentTurnVoice = false;
         permissionQueue = [];
         exitGrace.stop();
         cancelFallback.stop();
@@ -1523,6 +1907,8 @@ Singleton {
         var prompt_ = confirm ? systemPrompt.replace(_noConfirmSentence, "") : systemPrompt;
         if (customWorkDir !== "")
             prompt_ = prompt_.replace(_stateDirSentence, "Your working directory is " + customWorkDir + ", a directory the user chose: relative paths refer to it. ");
+        if (_currentTurnVoice)
+            prompt_ = prompt_ + "\n\n" + tr("prompt.voiceBrief");
         var cmd = cdWorkDir + providerOrClaude.buildCommand({
             model: cliModel,
             effort: activeEffort,
@@ -1610,6 +1996,14 @@ Singleton {
                     // result's own `result` field still wins in resultText().
                     _lastText = _lastText ? _lastText + "\n\n" + block.text : block.text;
                     statusText = tr("status.writing");
+                    if (_ttsPendingStream && _ttsBuffer && !_ttsManuallyStopped) {
+                        var deltaForTts = (_ttsStreamHadText ? "\n\n" : "") + block.text;
+                        _ttsStreamHadText = true;
+                        var readyChunks = _ttsBuffer.push(deltaForTts);
+                        for (var rc = 0; rc < readyChunks.length; rc++) {
+                            _enqueueTtsRaw(readyChunks[rc], 0);
+                        }
+                    }
                 }
             }
         } else if (ev.type === "user") {
@@ -1722,6 +2116,21 @@ Singleton {
         var msg = addMessage("assistant", text);
         if (transferError) msg.transferError = true;
         busy = false; statusText = tr("status.ready");
+        if (_ttsPendingStream && _ttsBuffer && !_ttsManuallyStopped && !transferError && text !== tr("status.cancelled")) {
+            var tailChunks = _ttsBuffer.flush(text);
+            _ttsPendingStream = false;
+            _ttsBuffer = null;
+            if (tailChunks.length > 0) {
+                for (var tc = 0; tc < tailChunks.length; tc++) {
+                    _enqueueTtsRaw(tailChunks[tc], msg.timestamp);
+                }
+            } else if (ttsSpeaking) {
+                ttsSpeakingMsgTimestamp = msg.timestamp;
+            }
+        } else {
+            _ttsPendingStream = false;
+            _ttsBuffer = null;
+        }
         responseComplete(); notifyIfHidden(text);
     }
 }

@@ -137,6 +137,21 @@ PluginComponent {
         AgentService.voiceVenv = pluginData.voiceVenv || "";
         AgentService.voiceDevice = pluginData.voiceDevice || "";
         AgentService.voiceWarmup = pluginData.voiceWarmup === true;
+        AgentService.voiceMicMode = pluginData.voiceMicMode === "dialog" ? "dialog" : "dictate";
+        AgentService.voiceDialogHotkey = pluginData.voiceDialogHotkey || "";
+        AgentService.voiceSilenceStop = pluginData.voiceSilenceStop !== false;
+        AgentService.voiceSilenceMs = _clampInt(pluginData.voiceSilenceMs, 1500, 800, 3000);
+        AgentService.voiceFollowUp = pluginData.voiceFollowUp !== false;
+        AgentService.ttsBackend = (pluginData.ttsBackend === "silero" || pluginData.ttsBackend === "piper" || pluginData.ttsBackend === "off" || pluginData.ttsBackend === "edge")
+                ? pluginData.ttsBackend : "silero";
+        AgentService.ttsAutoMode = (pluginData.ttsAutoMode === "always" || pluginData.ttsAutoMode === "manual" || pluginData.ttsAutoMode === "voice")
+                ? pluginData.ttsAutoMode : "voice";
+        AgentService.ttsSileroVoice = pluginData.ttsSileroVoice || "eugene";
+        AgentService.ttsEdgeVoice = pluginData.ttsEdgeVoice || "ru-RU-DmitryNeural";
+        AgentService.ttsPiperVoice = pluginData.ttsPiperVoice || "ru_RU-ruslan-medium";
+        AgentService.ttsSpeedPercent = _clampInt(pluginData.ttsSpeedPercent, 100, 75, 150);
+        AgentService.speechVenv = pluginData.speechVenv || "";
+        AgentService.ttsMuted = pluginData.ttsMuted === true;
         var recent = Array.isArray(pluginData.recentWorkDirs) ? pluginData.recentWorkDirs : [];
         // A directory chosen before the list existed still belongs in it.
         if (pluginData.workDir && recent.indexOf(pluginData.workDir) < 0) recent = [pluginData.workDir].concat(recent);
@@ -149,20 +164,20 @@ PluginComponent {
         var savedDesc = Providers.byId(savedProvider);
         var savedCanAsk = !!(savedDesc && savedDesc.caps && savedDesc.caps.askFirst);
         var effectiveMode = !savedCanAsk ? "auto"
-                : (savedPerms[savedProvider] !== undefined
+                : ((!sameProvider && savedPerms[savedProvider] !== undefined)
                    ? savedPerms[savedProvider]
-                   : (pluginData.permissionMode === "auto" ? "auto" : "confirm"));
+                   : (pluginData.permissionMode === "confirm" ? "confirm" : "auto"));
         AgentService.permissionMode = effectiveMode;
-        // The map is authoritative, so the single key must follow it even when
-        // the property value itself did not change (no onPermissionModeChanged
-        // would fire): the settings page and older configs read that key.
+        // The map is authoritative when switching providers, so the single key
+        // must follow it even when the property value itself did not change.
         if (pluginData.permissionMode !== effectiveMode)
             AgentService.settingChosen("permissionMode", effectiveMode);
         AgentService.restoreSessionModel = pluginData.restoreSessionModel !== false;
         AgentTheme.apply(pluginData);
         AgentService.updateNotify = pluginData.updateNotify === true;
         AgentService.checkForUpdates();
-        if (pluginData.hotkey !== undefined) AgentService.applyHotkey(pluginData.hotkey);
+        if (pluginData.hotkey !== undefined || pluginData.voiceDialogHotkey !== undefined)
+            AgentService.applyHotkeys(pluginData.hotkey || "", pluginData.voiceDialogHotkey || "");
     }
 
     PanelWindow {
@@ -179,8 +194,9 @@ PluginComponent {
             if (AgentService.voiceWarmup) AgentService.warmupVoice();
         }
         function hide() {
-            // Closing the chat mid-dictation drops the recording.
+            // Closing the chat mid-dictation or mid-speech stops both cleanly.
             if (AgentService.voiceState === "recording") AgentService.cancelVoice();
+            if (AgentService.ttsSpeaking) AgentService.stopTts(true);
             isVisible = false; AgentService.setPanelVisible(root.screenName, false);
             animScale = 0.92; animOpacity = 0.0;
             // Останавливаем Whisper-сервер для освобождения памяти (~900 МБ)

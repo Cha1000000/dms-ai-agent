@@ -8,7 +8,9 @@
 #   --hotkey KEY        niri hotkey for the chat, e.g. Mod+Space (default: none)
 #   --no-voice          skip voice input setup (Python venv + Whisper model)
 #   --voice-venv PATH   reuse an existing venv with faster-whisper instead of creating one
-#   --no-model          do not pre-download the Whisper model (it downloads on first use)
+#   --no-tts            skip speech output setup (Piper + Edge TTS venv & voice)
+#   --speech-venv PATH  reuse an existing venv with piper-tts and edge-tts
+#   --no-model          do not pre-download the Whisper/Piper models
 #
 # Safe to re-run: it updates the plugin in place and only adds what is missing.
 
@@ -17,22 +19,33 @@ set -euo pipefail
 REPO_URL="https://github.com/Cha1000000/dms-ai-agent"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 PLUGIN_DIR="$CONFIG_HOME/DankMaterialShell/plugins/dmsAgent"
-VENV="${XDG_DATA_HOME:-$HOME/.local/share}/dms-ai-agent/whisper-venv"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/dms-ai-agent"
+VENV="$DATA_DIR/whisper-venv"
+SPEECH_VENV="$DATA_DIR/speech-venv"
+VOICES_DIR="$DATA_DIR/voices"
+SILERO_DIR="$VOICES_DIR/silero"
+SILERO_MODEL="v5_6_ru.pt"
+SILERO_URL="https://models.silero.ai/models/tts/ru/v5_6_ru.pt"
+DEFAULT_PIPER_VOICE="ru_RU-ruslan-medium"
 NIRI_CONFIG="$CONFIG_HOME/niri/config.kdl"
 INCLUDE_LINE='include optional=true "dms-ai-agent.kdl"'
 
 HOTKEY="none"
 WITH_VOICE=1
+WITH_TTS=1
 WITH_MODEL=1
 REUSE_VENV=""
+REUSE_SPEECH_VENV=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --hotkey) HOTKEY="${2:?--hotkey needs a value}"; shift 2 ;;
         --no-voice) WITH_VOICE=0; shift ;;
         --voice-venv) REUSE_VENV="${2:?--voice-venv needs a path}"; shift 2 ;;
+        --no-tts) WITH_TTS=0; shift ;;
+        --speech-venv) REUSE_SPEECH_VENV="${2:?--speech-venv needs a path}"; shift 2 ;;
         --no-model) WITH_MODEL=0; shift ;;
-        -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -62,6 +75,10 @@ have claude && ok "claude CLI found" || warn "claude CLI not found — the defau
 have niri || warn "niri not found — the hotkey and 'open on focused monitor' need niri; bind 'dms ipc call dmsAgent toggle' manually"
 if [ "$WITH_VOICE" = 1 ] && ! have pw-record; then
     warn "pw-record missing (voice input needs PipeWire): $(pkg_hint pipewire pipewire-bin)"
+fi
+if [ "$WITH_TTS" = 1 ]; then
+    have pw-play || warn "pw-play missing (TTS playback needs PipeWire): $(pkg_hint pipewire pipewire-bin)"
+    have ffmpeg || warn "ffmpeg missing (Edge TTS MP3 decoding needs ffmpeg): $(pkg_hint ffmpeg ffmpeg)"
 fi
 
 # --- 2. Plugin --------------------------------------------------------------------
@@ -135,6 +152,62 @@ if [ "$WITH_VOICE" = 1 ]; then
         echo "  downloading Whisper model '$model' (one time)..."
         "$VENV/bin/python" -c "from faster_whisper import download_model; download_model('$model')" >/dev/null \
             && ok "model $model ready" || warn "model download failed — it will be retried on first use"
+    fi
+fi
+
+# --- 3b. Speech output (TTS: Piper + Edge TTS) ----------------------------------
+if [ "$WITH_TTS" = 1 ]; then
+    bold "Setting up speech output (TTS)"
+    if [ -n "$REUSE_SPEECH_VENV" ]; then
+        [ -x "$REUSE_SPEECH_VENV/bin/python" ] || fail "no Python venv at $REUSE_SPEECH_VENV"
+        mkdir -p "$(dirname "$SPEECH_VENV")"
+        ln -sfn "$REUSE_SPEECH_VENV" "$SPEECH_VENV" && ok "using existing speech venv $REUSE_SPEECH_VENV"
+    elif [ ! -x "$SPEECH_VENV/bin/python" ]; then
+        mkdir -p "$(dirname "$SPEECH_VENV")"
+        if have uv; then
+            uv venv --quiet "$SPEECH_VENV"
+        elif ! python3 -m venv "$SPEECH_VENV" 2>/dev/null; then
+            rm -rf "$SPEECH_VENV"
+            fail "python3 cannot create a speech venv: $(pkg_hint python python3-venv), then re-run"
+        fi
+        ok "created $SPEECH_VENV"
+    fi
+
+    speech_pip_install() {
+        if have uv; then uv pip install --quiet --python "$SPEECH_VENV/bin/python" "$@"
+        else "$SPEECH_VENV/bin/python" -m pip install --quiet --upgrade "$@"; fi
+    }
+
+    if [ -n "$REUSE_SPEECH_VENV" ]; then
+        "$SPEECH_VENV/bin/python" -c "import torch, piper_tts, edge_tts" 2>/dev/null \
+            || fail "$REUSE_SPEECH_VENV lacks torch, piper-tts or edge-tts"
+        ok "torch, piper-tts and edge-tts found in $REUSE_SPEECH_VENV"
+    else
+        speech_pip_install piper-tts edge-tts || fail "could not install piper-tts / edge-tts into $SPEECH_VENV"
+        speech_pip_install torch --index-url https://download.pytorch.org/whl/cpu \
+            || warn "could not install CPU torch — Silero v5 will fall back to Piper"
+        ok "Silero v5 (CPU torch), piper-tts and edge-tts installed"
+    fi
+
+    if [ "$WITH_MODEL" = 1 ]; then
+        mkdir -p "$SILERO_DIR"
+        if [ -f "$SILERO_DIR/$SILERO_MODEL" ]; then
+            ok "Silero v5 model $SILERO_MODEL already installed"
+        else
+            echo "  downloading Silero v5 model '$SILERO_MODEL' (one time, ~140 MB)..."
+            curl -fsSL -o "$SILERO_DIR/$SILERO_MODEL" "$SILERO_URL" \
+                && ok "Silero v5 model $SILERO_MODEL ready" \
+                || warn "Silero v5 download failed — run: curl -fSL -o $SILERO_DIR/$SILERO_MODEL $SILERO_URL"
+        fi
+        mkdir -p "$VOICES_DIR"
+        if [ -f "$VOICES_DIR/$DEFAULT_PIPER_VOICE.onnx" ] && [ -f "$VOICES_DIR/$DEFAULT_PIPER_VOICE.onnx.json" ]; then
+            ok "Piper voice $DEFAULT_PIPER_VOICE already installed"
+        else
+            echo "  downloading Piper voice '$DEFAULT_PIPER_VOICE' (one time)..."
+            "$SPEECH_VENV/bin/python" -m piper_tts.download_voices --data-dir "$VOICES_DIR" "$DEFAULT_PIPER_VOICE" >/dev/null 2>&1 \
+                && ok "Piper voice $DEFAULT_PIPER_VOICE ready" \
+                || warn "Piper voice download failed — run: $SPEECH_VENV/bin/python -m piper_tts.download_voices --data-dir $VOICES_DIR $DEFAULT_PIPER_VOICE"
+        fi
     fi
 fi
 

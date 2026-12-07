@@ -42,13 +42,13 @@ Item {
     readonly property real attachmentHeight: 58
     readonly property real attachmentImageWidth: 84
     readonly property real attachmentMaxWidth: 150
-    readonly property real folderChipMaxWidth: 130
-    readonly property real folderNameMaxWidth: 90
+    readonly property real folderChipMaxWidth: 104
+    readonly property real folderNameMaxWidth: 68
     // The model chip must not push the buttons on the toolbar row out of the
     // window: the name is cut (Providers.chipLabel) and the chip itself is
     // capped in width.
-    readonly property real modelChipMaxWidth: 160
-    readonly property real modelNameMaxWidth: 130
+    readonly property real modelChipMaxWidth: 132
+    readonly property real modelNameMaxWidth: 104
 
     signal escapePressed()
     // Ctrl + left button drag moves the chat; the window's owner does the moving.
@@ -278,10 +278,16 @@ Item {
         id: capture
 
         property string source: "mic"
+        property bool isDialogButton: false
         property string idleIcon: "mic"
         property string tip: ""
+        property real buttonDimension: chatRoot.buttonSize
+        property real iconDimension: chatRoot.iconMedium
 
-        readonly property bool active: AgentService.voiceState !== "idle" && AgentService.voiceSource === capture.source
+        readonly property bool dialogBehavior: isDialogButton || (source === "mic" && AgentService.voiceMicMode === "dialog")
+        readonly property bool active: AgentService.voiceState !== "idle"
+            && AgentService.voiceSource === capture.source
+            && (capture.source === "output" || AgentService.voiceDialogActive === capture.dialogBehavior)
         readonly property bool recording: active && AgentService.voiceState === "recording"
         readonly property bool transcribing: active && AgentService.voiceState === "transcribing"
         readonly property bool otherBusy: AgentService.voiceState !== "idle" && !active
@@ -292,18 +298,25 @@ Item {
         // CheapVibeCode): the other CLIs take their prompt as an argument and
         // cannot be fed a voice message without starting a second run.
         visible: !AgentService.busy
-            || (AgentService.providerOrClaude.caps && AgentService.providerOrClaude.caps.stdinEnabled)
-        width: chatRoot.buttonSize; height: width; radius: height / 2
+            || (!dialogBehavior && AgentService.providerOrClaude.caps && AgentService.providerOrClaude.caps.stdinEnabled)
+        width: buttonDimension; height: width; radius: height / 2
+        Layout.preferredWidth: width; Layout.preferredHeight: height
+        Layout.minimumWidth: width; Layout.maximumWidth: width
         opacity: otherBusy || warmingUp ? 0.5 : 1
         color: recording ? Theme.withAlpha(AgentTheme.error, 0.18)
-            : (captureArea.containsMouse && !otherBusy && !warmingUp ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
+            : (isDialogButton ? Theme.withAlpha(AgentTheme.primary, captureArea.containsMouse ? 0.25 : 0.14)
+               : (captureArea.containsMouse && !otherBusy && !warmingUp ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent"))
+        border.width: (!isDialogButton && dialogBehavior && !recording) ? 1.5 : 0
+        border.color: AgentTheme.primary
 
         DankIcon {
             id: captureIcon
             anchors.centerIn: parent
             name: transcribing ? "progress_activity" : (recording ? "stop" : capture.idleIcon)
-            color: recording ? AgentTheme.error : (warmingUp ? Theme.withAlpha(AgentTheme.surfaceVariantText, 0.5) : AgentTheme.surfaceVariantText)
-            size: chatRoot.iconMedium
+            color: recording ? AgentTheme.error
+                : (dialogBehavior && !warmingUp ? AgentTheme.accentOnTint
+                   : (warmingUp ? Theme.withAlpha(AgentTheme.surfaceVariantText, 0.5) : AgentTheme.surfaceVariantText))
+            size: capture.iconDimension
             RotationAnimation on rotation {
                 running: transcribing; loops: Animation.Infinite
                 from: 0; to: 360; duration: 900
@@ -326,6 +339,7 @@ Item {
             cursorShape: Qt.PointingHandCursor
             onClicked: {
                 if (capture.recording) AgentService.stopVoice();
+                else if (capture.dialogBehavior) AgentService.startVoiceDialog(false);
                 else AgentService.startVoice(capture.source);
             }
         }
@@ -340,10 +354,14 @@ Item {
         property string position: "center"
         property string iconName: ""
         property string tip: ""
+        property real chipDimension: chatRoot.chipSize
+        property real iconDimension: Theme.iconSizeSmall
 
         readonly property bool current: AgentService.panelPositionFor(chatRoot.screenName) === posButton.position
 
-        width: chatRoot.chipSize; height: width; radius: height / 2
+        width: chipDimension; height: width; radius: height / 2
+        Layout.preferredWidth: width; Layout.preferredHeight: height
+        Layout.minimumWidth: width; Layout.maximumWidth: width
         color: posButton.current ? Theme.withAlpha(AgentTheme.primary, 0.15)
                                  : (posArea.containsMouse ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
 
@@ -351,7 +369,7 @@ Item {
             anchors.centerIn: parent
             name: posButton.iconName
             color: posButton.current ? AgentTheme.primary : AgentTheme.surfaceVariantText
-            size: Theme.iconSizeSmall
+            size: posButton.iconDimension
         }
 
         MouseArea {
@@ -540,7 +558,9 @@ Item {
                     borderWidth: 0; focusedBorderWidth: 0
                     textColor: AgentTheme.surfaceText
                     placeholderColor: AgentTheme.surfaceVariantText
-                    placeholderText: AgentService.tr("input.placeholder")
+                    placeholderText: AgentService.voiceState === "recording"
+                        ? AgentService.tr("input.listening")
+                        : AgentService.tr("input.placeholder")
                     font.pixelSize: Theme.fontSizeMedium
                     keyForwardTargets: [inputKeys]
 
@@ -566,6 +586,7 @@ Item {
                         Keys.onEscapePressed: function(event) {
                             event.accepted = true;
                             if (AgentService.voiceState === "recording") AgentService.cancelVoice();
+                            else if (AgentService.ttsSpeaking) AgentService.stopTts(true);
                             else chatRoot.escapePressed();
                         }
                     }
@@ -578,30 +599,60 @@ Item {
             }
 
             Item {
+                id: toolbarWrap
                 Layout.fillWidth: true; Layout.preferredHeight: chatRoot.buttonSize + Theme.spacingS
 
-                RowLayout {
-                    anchors.fill: parent; anchors.leftMargin: Theme.spacingS; anchors.rightMargin: Theme.spacingS; spacing: Theme.spacingXS
+                // Fluid toolbar metrics: automatically scale icon buttons and
+                // spacing down when effort + dual voice buttons + timer share
+                // the row, so Send never overflows the right card border.
+                readonly property bool crowded: (AgentService.ttsBackend !== "off" && AgentService.voiceMicMode === "dictate")
+                    || effortButton.visible || AgentService.voiceState === "recording"
+                readonly property real widthFactor: Math.max(0.74, Math.min(1.0, (toolbarWrap.width - 110) / 530))
+                readonly property real btnScale: crowded ? Math.min(0.84, widthFactor) : widthFactor
+                readonly property real chipScale: crowded ? Math.min(0.90, widthFactor) : widthFactor
+                readonly property real tbBtnSize: Math.max(24, Math.round(chatRoot.buttonSize * btnScale))
+                readonly property real tbChipSize: Math.max(22, Math.round(chatRoot.chipSize * chipScale))
+                readonly property real tbIconMedium: Math.max(14, Math.round(chatRoot.iconMedium * (crowded ? 0.88 : 1.0)))
+                readonly property real tbIconSmall: Math.max(12, Math.round(Theme.iconSizeSmall * (crowded ? 0.90 : 1.0)))
+                readonly property real tbGap: crowded ? Math.max(2, Math.round(Theme.spacingXXS)) : Theme.spacingXS
 
-                    // Model dropdown
+                TextMetrics {
+                    id: modelTextMetrics
+                    font.pixelSize: Theme.fontSizeSmall
+                    text: AgentService.chipLabel(AgentService.claudeModel)
+                }
+                TextMetrics {
+                    id: effortTextMetrics
+                    font.pixelSize: Theme.fontSizeSmall
+                    text: AgentService.tr("effort." + (AgentService.activeEffort || "auto"))
+                }
+                TextMetrics {
+                    id: folderTextMetrics
+                    font.pixelSize: Theme.fontSizeSmall
+                    text: AgentService.customWorkDir !== "" ? AgentService.customWorkDir.split("/").pop() : AgentService.tr("workdir.default")
+                }
+
+                RowLayout {
+                    id: toolbarRow
+                    anchors.fill: parent; anchors.leftMargin: Theme.spacingS; anchors.rightMargin: Theme.spacingS; spacing: toolbarWrap.tbGap
+
+                    // Model dropdown (fluid width with elide)
                     Rectangle {
-                        // The chip is as wide as the name and never wider than the
-                        // cap: a long gateway name cannot push the buttons after
-                        // it out of the window.
-                        Layout.preferredWidth: Math.min(modelRow.implicitWidth + Theme.spacingL, chatRoot.modelChipMaxWidth)
-                        Layout.maximumWidth: chatRoot.modelChipMaxWidth
-                        Layout.minimumWidth: chatRoot.iconSmall * 2
-                        height: chatRoot.chipSize; radius: height / 2
-                        Layout.rightMargin: Theme.spacingXS
+                        id: modelChip
+                        readonly property real naturalW: Math.max(52, Math.min(Math.ceil(modelTextMetrics.width) + 2 + chatRoot.iconSmall + Theme.spacingM + Theme.spacingXS, chatRoot.modelChipMaxWidth))
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: naturalW
+                        Layout.maximumWidth: naturalW
+                        Layout.minimumWidth: 52
+                        height: toolbarWrap.tbChipSize; radius: height / 2
+                        Layout.alignment: Qt.AlignVCenter
                         color: modelDropArea.containsMouse || modelDropdown.visible ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent"
 
                         Row {
                             id: modelRow
-                            anchors.centerIn: parent; spacing: Theme.spacingXS
+                            anchors.centerIn: parent; spacing: Theme.spacingXXS
                             StyledText {
-                                // NoWrap makes implicitWidth the natural width of the
-                                // name; the cap cuts the text, not the chip.
-                                width: Math.min(implicitWidth, chatRoot.modelNameMaxWidth)
+                                width: Math.max(0, Math.min(Math.ceil(modelTextMetrics.width) + 2, modelChip.width - chatRoot.iconSmall - Theme.spacingS - Theme.spacingXXS))
                                 text: AgentService.chipLabel(AgentService.claudeModel)
                                 wrapMode: Text.NoWrap
                                 elide: Text.ElideRight
@@ -616,17 +667,29 @@ Item {
                         TipArea { text: AgentService.modelLabel(AgentService.claudeModel) }
                     }
 
-                    // Effort
+                    // Effort (fluid width; elides or collapses to icon if needed)
                     Rectangle {
                         id: effortButton
                         visible: AgentService.effortLevels.length > 0
-                        width: effortRow.implicitWidth + chatRoot.inset; height: chatRoot.chipSize; radius: height / 2
-                        Layout.preferredWidth: width
+                        readonly property real naturalW: Math.max(toolbarWrap.tbChipSize, Math.min(Math.ceil(effortTextMetrics.width) + 2 + chatRoot.iconSmall + chatRoot.inset + Theme.spacingXS, 96))
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: naturalW
+                        Layout.maximumWidth: naturalW
+                        Layout.minimumWidth: toolbarWrap.tbChipSize
+                        height: toolbarWrap.tbChipSize; radius: height / 2
+                        Layout.alignment: Qt.AlignVCenter
                         color: AgentService.activeEffort !== "" ? Theme.withAlpha(AgentTheme.primary, 0.15) : (effortArea.containsMouse || effortDropdown.visible ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
                         Row {
-                            id: effortRow; anchors.centerIn: parent; spacing: Theme.spacingXS
+                            id: effortRow; anchors.centerIn: parent; spacing: Theme.spacingXXS
                             DankIcon { name: "neurology"; color: AgentService.activeEffort !== "" ? AgentTheme.accentOnTint : AgentTheme.surfaceVariantText; size: chatRoot.iconSmall; anchors.verticalCenter: parent.verticalCenter }
-                            StyledText { text: AgentService.tr("effort." + (AgentService.activeEffort || "auto")); font.pixelSize: Theme.fontSizeSmall; color: AgentService.activeEffort !== "" ? AgentTheme.accentOnTint : AgentTheme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter }
+                            StyledText {
+                                visible: effortButton.width > toolbarWrap.tbChipSize + 14
+                                width: Math.max(0, Math.min(Math.ceil(effortTextMetrics.width) + 2, effortButton.width - chatRoot.iconSmall - Theme.spacingM - Theme.spacingXXS))
+                                text: AgentService.tr("effort." + (AgentService.activeEffort || "auto"))
+                                wrapMode: Text.NoWrap
+                                elide: Text.ElideRight
+                                font.pixelSize: Theme.fontSizeSmall; color: AgentService.activeEffort !== "" ? AgentTheme.accentOnTint : AgentTheme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter
+                            }
                         }
                         MouseArea {
                             id: effortArea; anchors.fill: parent; hoverEnabled: true
@@ -636,21 +699,30 @@ Item {
                                 modelDropdown.visible = false; workDirPopup.visible = false;
                             }
                         }
+                        TipArea { text: AgentService.tr("effort." + (AgentService.activeEffort || "auto")) }
                     }
 
-                    // Working directory: shows where the agent runs; click to change it
+                    // Working directory: fluid width with elide
                     Rectangle {
                         id: workDirButton
-                        width: Math.min(folderRow.implicitWidth + chatRoot.inset, chatRoot.folderChipMaxWidth); height: chatRoot.chipSize; radius: height / 2
-                        Layout.preferredWidth: width
+                        readonly property real naturalW: Math.max(toolbarWrap.tbChipSize, Math.min(Math.ceil(folderTextMetrics.width) + 2 + chatRoot.iconSmall + chatRoot.inset + Theme.spacingXS, chatRoot.folderChipMaxWidth))
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: naturalW
+                        Layout.maximumWidth: naturalW
+                        Layout.minimumWidth: toolbarWrap.tbChipSize
+                        height: toolbarWrap.tbChipSize; radius: height / 2
+                        Layout.alignment: Qt.AlignVCenter
                         color: AgentService.customWorkDir !== "" ? Theme.withAlpha(AgentTheme.surfaceVariant, 0.3)
                             : (workDirArea.containsMouse || workDirPopup.visible ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent")
                         Row {
-                            id: folderRow; anchors.centerIn: parent; spacing: Theme.spacingXS
+                            id: folderRow; anchors.centerIn: parent; spacing: Theme.spacingXXS
                             DankIcon { name: "folder"; color: AgentTheme.surfaceVariantText; size: chatRoot.iconSmall; anchors.verticalCenter: parent.verticalCenter }
                             StyledText {
+                                visible: workDirButton.width > toolbarWrap.tbChipSize + 14
                                 text: AgentService.customWorkDir !== "" ? AgentService.customWorkDir.split("/").pop() : AgentService.tr("workdir.default")
-                                width: Math.min(implicitWidth, chatRoot.folderNameMaxWidth)
+                                width: Math.max(0, Math.min(Math.ceil(folderTextMetrics.width) + 2, workDirButton.width - chatRoot.iconSmall - Theme.spacingM - Theme.spacingXXS))
+                                wrapMode: Text.NoWrap
+                                elide: Text.ElideRight
                                 font.pixelSize: Theme.fontSizeSmall; color: AgentTheme.surfaceVariantText; anchors.verticalCenter: parent.verticalCenter
                             }
                         }
@@ -668,35 +740,91 @@ Item {
 
                     // New chat
                     Rectangle {
-                        width: chatRoot.chipSize; height: width; radius: height / 2
+                        width: toolbarWrap.tbChipSize; height: width; radius: height / 2
+                        Layout.preferredWidth: width; Layout.preferredHeight: height
+                        Layout.minimumWidth: width; Layout.maximumWidth: width
+                        Layout.alignment: Qt.AlignVCenter
                         color: newChatArea.containsMouse ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent"
-                        DankIcon { anchors.centerIn: parent; name: "add"; color: AgentTheme.surfaceVariantText; size: Theme.iconSizeSmall }
+                        DankIcon { anchors.centerIn: parent; name: "add"; color: AgentTheme.surfaceVariantText; size: toolbarWrap.tbIconSmall }
                         MouseArea { id: newChatArea; anchors.fill: parent; hoverEnabled: true; onClicked: { AgentService.clearMessages(); AgentService.clearAttachments(false); messageModel.clear(); } }
                         TipArea { text: AgentService.tr("tip.newChat") }
                     }
 
                     // History
                     Rectangle {
-                        width: chatRoot.chipSize; height: width; radius: height / 2
+                        width: toolbarWrap.tbChipSize; height: width; radius: height / 2
+                        Layout.preferredWidth: width; Layout.preferredHeight: height
+                        Layout.minimumWidth: width; Layout.maximumWidth: width
+                        Layout.alignment: Qt.AlignVCenter
                         color: historyArea.containsMouse || historyDropdown.visible ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent"
-                        DankIcon { anchors.centerIn: parent; name: "history"; color: AgentTheme.surfaceVariantText; size: Theme.iconSizeSmall }
+                        DankIcon { anchors.centerIn: parent; name: "history"; color: AgentTheme.surfaceVariantText; size: toolbarWrap.tbIconSmall }
                         MouseArea { id: historyArea; anchors.fill: parent; hoverEnabled: true; onClicked: { AgentService.loadHistory(); historyDropdown.visible = !historyDropdown.visible; } }
                         TipArea { text: AgentService.tr("tip.history") }
                     }
 
                     // Where the chat window sits on this monitor.
-                    PositionButton { position: "left";   iconName: "align_horizontal_left";   tip: AgentService.tr("tip.posLeft") }
-                    PositionButton { position: "center"; iconName: "align_horizontal_center"; tip: AgentService.tr("tip.posCenter") }
-                    PositionButton { position: "right";  iconName: "align_horizontal_right";  tip: AgentService.tr("tip.posRight") }
+                    PositionButton { position: "left";   iconName: "align_horizontal_left";   tip: AgentService.tr("tip.posLeft");   chipDimension: toolbarWrap.tbChipSize; iconDimension: toolbarWrap.tbIconSmall; Layout.alignment: Qt.AlignVCenter }
+                    PositionButton { position: "center"; iconName: "align_horizontal_center"; tip: AgentService.tr("tip.posCenter"); chipDimension: toolbarWrap.tbChipSize; iconDimension: toolbarWrap.tbIconSmall; Layout.alignment: Qt.AlignVCenter }
+                    PositionButton { position: "right";  iconName: "align_horizontal_right";  tip: AgentService.tr("tip.posRight");  chipDimension: toolbarWrap.tbChipSize; iconDimension: toolbarWrap.tbIconSmall; Layout.alignment: Qt.AlignVCenter }
 
-                    Item { Layout.fillWidth: true }
+                    Item { Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 2 }
 
-                    // Voice input: recording timer, mic button
+                    // Voice input: recording timer, TTS toggle/stop, screenshot, capture buttons
                     StyledText {
                         visible: AgentService.voiceState === "recording"
-                        text: Math.floor(AgentService.voiceSeconds / 60) + ":" + ("0" + AgentService.voiceSeconds % 60).slice(-2)
-                        color: AgentTheme.error; font.pixelSize: Theme.fontSizeSmall; isMonospace: true
+                        text: AgentService.voiceFollowUpListening
+                            ? ("0:0" + AgentService.voiceFollowUpRemaining)
+                            : (Math.floor(AgentService.voiceSeconds / 60) + ":" + ("0" + AgentService.voiceSeconds % 60).slice(-2))
+                        color: AgentService.voiceFollowUpListening ? "#22c55e" : AgentTheme.error
+                        font.pixelSize: Theme.fontSizeSmall; isMonospace: true
                         Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    // Speech output (TTS) toggle / barge-in stop button.
+                    Rectangle {
+                        id: ttsButton
+                        visible: AgentService.ttsBackend !== "off"
+                        width: toolbarWrap.tbBtnSize; height: width; radius: height / 2
+                        Layout.preferredWidth: width; Layout.preferredHeight: height
+                        Layout.minimumWidth: width; Layout.maximumWidth: width
+                        Layout.alignment: Qt.AlignVCenter
+                        color: AgentService.ttsSpeaking ? AgentTheme.primary
+                            : (!AgentService.ttsMuted ? Theme.withAlpha(AgentTheme.primary, ttsBtnArea.containsMouse ? 0.24 : 0.14)
+                               : (ttsBtnArea.containsMouse ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent"))
+
+                        Rectangle {
+                            visible: AgentService.ttsSpeaking
+                            anchors.centerIn: parent
+                            width: parent.width + chatRoot.gap; height: width; radius: width / 2
+                            color: "transparent"
+                            border.width: 2; border.color: AgentTheme.primary
+                            SequentialAnimation on opacity {
+                                running: AgentService.ttsSpeaking; loops: Animation.Infinite
+                                NumberAnimation { from: 0.65; to: 0.12; duration: 750; easing.type: Easing.InOutSine }
+                                NumberAnimation { from: 0.12; to: 0.65; duration: 750; easing.type: Easing.InOutSine }
+                            }
+                        }
+
+                        DankIcon {
+                            anchors.centerIn: parent
+                            name: AgentService.ttsSpeaking ? "graphic_eq" : (AgentService.ttsMuted ? "volume_off" : "volume_up")
+                            color: AgentService.ttsSpeaking ? AgentTheme.primaryText
+                                : (!AgentService.ttsMuted ? AgentTheme.accentOnTint : AgentTheme.surfaceVariantText)
+                            size: toolbarWrap.tbIconMedium
+                        }
+
+                        MouseArea {
+                            id: ttsBtnArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: AgentService.toggleTtsMute()
+                        }
+
+                        TipArea {
+                            text: AgentService.tr(AgentService.ttsSpeaking ? "tip.ttsStop"
+                                : (AgentService.ttsMuted ? "tip.ttsMuted" : "tip.ttsOn"))
+                        }
                     }
 
                     // Attaches a shot of the focused window to the next message,
@@ -704,7 +832,9 @@ Item {
                     Rectangle {
                         id: shotButton
                         visible: !AgentService.busy
-                        width: chatRoot.buttonSize; height: width; radius: height / 2
+                        width: toolbarWrap.tbBtnSize; height: width; radius: height / 2
+                        Layout.preferredWidth: width; Layout.preferredHeight: height
+                        Layout.minimumWidth: width; Layout.maximumWidth: width
                         Layout.alignment: Qt.AlignVCenter
                         readonly property bool armed: AgentService.pendingAttachments.some(function(a) { return a.kind === "shot"; })
                         color: armed ? Theme.withAlpha(AgentTheme.primary, 0.15)
@@ -714,7 +844,7 @@ Item {
                             anchors.centerIn: parent
                             name: "photo_camera"
                             color: shotButton.armed ? AgentTheme.primary : AgentTheme.surfaceVariantText
-                            size: chatRoot.iconMedium
+                            size: toolbarWrap.tbIconMedium
                         }
 
                         MouseArea {
@@ -735,13 +865,29 @@ Item {
                         source: "output"
                         idleIcon: "hearing"
                         tip: AgentService.tr("tip.listenOutput")
+                        buttonDimension: toolbarWrap.tbBtnSize
+                        iconDimension: toolbarWrap.tbIconMedium
                         Layout.alignment: Qt.AlignVCenter
                     }
 
                     CaptureButton {
                         source: "mic"
                         idleIcon: "mic"
-                        tip: AgentService.tr("tip.mic")
+                        tip: AgentService.tr(AgentService.voiceMicMode === "dialog" ? "tip.micDialog" : "tip.mic")
+                        buttonDimension: toolbarWrap.tbBtnSize
+                        iconDimension: toolbarWrap.tbIconMedium
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
+                    // Dedicated two-way voice dialog button when mic stays in dictation mode.
+                    CaptureButton {
+                        source: "mic"
+                        isDialogButton: true
+                        idleIcon: "graphic_eq"
+                        tip: AgentService.tr("tip.voiceDialog")
+                        visible: AgentService.voiceMicMode === "dictate" && (!AgentService.busy || recording || transcribing)
+                        buttonDimension: toolbarWrap.tbBtnSize
+                        iconDimension: toolbarWrap.tbIconMedium
                         Layout.alignment: Qt.AlignVCenter
                     }
 
@@ -749,7 +895,9 @@ Item {
                     // button itself shows that an answer is on its way.
                     Rectangle {
                         id: sendButton
-                        width: chatRoot.buttonSize; height: width; radius: height / 2
+                        width: toolbarWrap.tbBtnSize; height: width; radius: height / 2
+                        Layout.preferredWidth: width; Layout.preferredHeight: height
+                        Layout.minimumWidth: width; Layout.maximumWidth: width
                         Layout.alignment: Qt.AlignVCenter
                         // Attachments alone can be sent too, as with Enter.
                         property bool canSend: inputField.text.trim().length > 0 || AgentService.pendingAttachments.length > 0
@@ -776,7 +924,7 @@ Item {
                             name: AgentService.busy ? "stop" : "arrow_upward"
                             filled: AgentService.busy
                             color: sendButton.lit ? AgentTheme.primaryText : AgentTheme.surfaceVariantText
-                            size: chatRoot.iconMedium
+                            size: toolbarWrap.tbIconMedium
                         }
                         MouseArea {
                             id: sendArea
@@ -809,8 +957,9 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: visible ? (folded ? Theme.spacingS + Theme.spacingXXS : chatRoot.rowHeight) : 0
                 readonly property string problem: AgentService.voiceError || AgentService.attachError
-                readonly property bool folded: AgentService.statusLineCollapsed && problem === ""
-                visible: AgentService.busy || problem !== "" || AgentService.lastCost !== "" || AgentService.sessionName !== ""
+                readonly property bool voiceActive: AgentService.voiceState !== "idle" || AgentService.ttsSpeaking
+                readonly property bool folded: AgentService.statusLineCollapsed && problem === "" && !voiceActive
+                visible: AgentService.busy || voiceActive || problem !== "" || AgentService.lastCost !== "" || AgentService.sessionName !== ""
 
                 // The handle that folds and unfolds the line; the clickable area is
                 // wider and taller than the bar itself.
@@ -840,19 +989,36 @@ Item {
                     anchors.topMargin: Theme.spacingXXS; anchors.bottomMargin: Theme.spacingS + Theme.spacingXXS; spacing: chatRoot.gap
 
                     Rectangle {
-                        visible: AgentService.busy
+                        visible: AgentService.busy || statusLine.voiceActive
                         width: chatRoot.gap; height: width; radius: height / 2
-                        Layout.alignment: Qt.AlignVCenter; color: AgentTheme.primary
+                        Layout.alignment: Qt.AlignVCenter
+                        color: AgentService.voiceFollowUpListening ? "#22c55e"
+                            : (AgentService.voiceState === "recording" ? AgentTheme.error : AgentTheme.primary)
                         SequentialAnimation on opacity {
-                            running: AgentService.busy; loops: Animation.Infinite
+                            running: AgentService.busy || statusLine.voiceActive; loops: Animation.Infinite
                             NumberAnimation { to: 0.2; duration: 600; easing.type: Easing.InOutSine }
                             NumberAnimation { to: 1.0; duration: 600; easing.type: Easing.InOutSine }
                         }
                     }
 
                     StyledText {
-                        text: AgentService.busy ? AgentService.statusText : (statusLine.problem || AgentService.lastCost)
-                        color: AgentService.busy ? AgentTheme.surfaceVariantText : (statusLine.problem !== "" ? AgentTheme.error : Theme.withAlpha(AgentTheme.surfaceVariantText, 0.6))
+                        text: {
+                            if (AgentService.voiceState === "recording") {
+                                if (AgentService.voiceFollowUpListening)
+                                    return AgentService.tr("status.followUp", { s: AgentService.voiceFollowUpRemaining });
+                                return AgentService.tr((AgentService.voiceSource === "mic" && AgentService.voiceSilenceStop)
+                                    ? "status.listening" : "status.listeningManual");
+                            }
+                            if (AgentService.voiceState === "transcribing")
+                                return AgentService.tr("status.transcribing");
+                            if (AgentService.ttsSpeaking && !AgentService.busy)
+                                return AgentService.tr("status.speaking", { engine: AgentService.ttsActiveEngine || AgentService._ttsEngineDisplay(AgentService.ttsBackend) });
+                            if (AgentService.busy)
+                                return AgentService.statusText;
+                            return statusLine.problem || AgentService.lastCost;
+                        }
+                        color: (AgentService.busy || statusLine.voiceActive) ? AgentTheme.surfaceVariantText
+                            : (statusLine.problem !== "" ? AgentTheme.error : Theme.withAlpha(AgentTheme.surfaceVariantText, 0.6))
                         font.pixelSize: Theme.fontSizeSmall
                         elide: Text.ElideRight
                         Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter
@@ -1621,6 +1787,7 @@ Item {
                             return null;
                         }
                         property string content: model.msgContent || ""
+                        property double msgTs: model.msgTimestamp || 0
                         onYChanged: chatRoot.bumpGlass()
                     }
                 }
@@ -1780,9 +1947,12 @@ Item {
 
             Rectangle {
                 id: aRect; anchors.left: parent.left
+                readonly property bool isSpeakingThis: AgentService.ttsSpeaking && msgTs > 0 && AgentService.ttsSpeakingMsgTimestamp === msgTs
                 width: Math.min(parent.width * 0.85, aMetric.implicitWidth + chatRoot.inset * 2)
                 height: aTxt.implicitHeight + Theme.spacingL
                 radius: Theme.cornerRadius + Theme.spacingXS; color: chatRoot.glassOn ? "transparent" : Theme.withAlpha(AgentTheme.surfaceContainer, panelAlpha)
+                border.width: isSpeakingThis ? 1.5 : 0
+                border.color: AgentTheme.primary
 
                 Component.onCompleted: chatRoot.glassReg(aRect)
                 Component.onDestruction: chatRoot.glassUnreg(aRect)
@@ -1825,9 +1995,55 @@ Item {
                     anchors.right: parent.right; anchors.rightMargin: Theme.spacingS
                     anchors.bottom: parent.bottom; anchors.bottomMargin: chatRoot.gap
                     spacing: chatRoot.gap
-                    opacity: aHover.hovered ? 1 : 0
+                    opacity: aHover.hovered || aRect.isSpeakingThis ? 1 : 0
                     visible: opacity > 0
                     Behavior on opacity { NumberAnimation { duration: 120 } }
+
+                    // Speak / Stop chip for this assistant bubble.
+                    Rectangle {
+                        id: speakChip
+                        visible: AgentService.ttsBackend !== "off"
+                        width: speakChipRow.width + (aRect.isSpeakingThis ? Theme.spacingM : Theme.spacingS)
+                        height: chatRoot.iconMedium
+                        radius: height / 2
+                        color: aRect.isSpeakingThis ? AgentTheme.primary
+                            : (speakChipArea.containsMouse ? Theme.withAlpha(AgentTheme.primary, 0.28) : Theme.withAlpha(AgentTheme.primary, 0.16))
+                        border.width: 1
+                        border.color: aRect.isSpeakingThis ? AgentTheme.primary : Theme.withAlpha(AgentTheme.primary, 0.5)
+
+                        Row {
+                            id: speakChipRow
+                            anchors.centerIn: parent
+                            spacing: Theme.spacingXXS
+                            DankIcon {
+                                name: aRect.isSpeakingThis ? "stop" : "volume_up"
+                                size: chatRoot.iconTiny
+                                color: aRect.isSpeakingThis ? AgentTheme.primaryText : AgentTheme.accentOnTint
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                            StyledText {
+                                visible: aRect.isSpeakingThis
+                                text: AgentService.tr("bubble.stopSpeak")
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: AgentTheme.primaryText
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+                        }
+
+                        MouseArea {
+                            id: speakChipArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                if (aRect.isSpeakingThis) AgentService.stopTts(true);
+                                else AgentService.speakMessage(content, msgTs);
+                                inputField.forceActiveFocus();
+                            }
+                        }
+
+                        TipArea { text: AgentService.tr(aRect.isSpeakingThis ? "tip.bubbleStop" : "tip.bubbleSpeak") }
+                    }
 
                     // "md" keeps what the agent actually sent — headings, bold,
                     // fenced code. "Text" is what the bubble shows, without markup.

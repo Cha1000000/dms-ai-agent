@@ -38,26 +38,68 @@ PluginSettings {
     // post-init read instead.
     property int dataRevision: 0
     property bool serviceReady: pluginService !== null
+    property bool _reloadingSettings: false
+
+    // PluginSettings.onPluginServiceChanged only calls loadValue() on direct
+    // content[] children, missing every setting nested inside our card Columns.
+    // Without a recursive pass, ToggleSetting/StringSetting stay uninitialized
+    // (dropping clicks) and SelectionSetting keeps defaultValue after reopen.
+    function reloadNestedSettings(item) {
+        if (!item || !item.children)
+            return;
+        for (let i = 0; i < item.children.length; i++) {
+            const child = item.children[i];
+            if (!child)
+                continue;
+            if (typeof child.loadValue === "function")
+                child.loadValue();
+            reloadNestedSettings(child);
+        }
+    }
+
+    function reloadAllSettings() {
+        if (!serviceReady || _reloadingSettings)
+            return;
+        _reloadingSettings = true;
+        try {
+            reloadLanguage();
+            reloadNestedSettings(root);
+            // Reconcile per-provider permission mode after both providerSelect
+            // and permissionSelect have loaded (default is always "auto").
+            if (providerSelect && permissionSelect) {
+                const map = root.loadValue("permissionModes", {}) || {};
+                const pid = providerSelect.value || "claude";
+                const want = !providerCanAskFirst ? "auto"
+                        : (map[pid] !== undefined ? map[pid] : root.loadValue("permissionMode", "auto"));
+                if (permissionSelect.value !== want)
+                    permissionSelect.value = want;
+            }
+            dataRevision++;
+        } finally {
+            _reloadingSettings = false;
+        }
+    }
+
     onServiceReadyChanged: {
         dataRevision++;
-        Qt.callLater(reloadLanguage);
-        // The stored provider can only be resolved once plugin data is here:
-        // a registry id read earlier falls back to the default label.
-        if (serviceReady) Qt.callLater(function() { providerSelect.loadValue(); });
+        if (serviceReady)
+            Qt.callLater(reloadAllSettings);
     }
     Timer {
         interval: 0
         running: true
         onTriggered: {
-            root.dataRevision++;
-            root.reloadLanguage();
+            if (root.serviceReady)
+                root.reloadAllSettings();
+            else
+                root.dataRevision++;
         }
     }
     Connections {
         target: root.pluginService
         enabled: root.pluginService !== null
         function onPluginDataChanged(changedPluginId) {
-            if (changedPluginId !== root.pluginId)
+            if (changedPluginId !== root.pluginId || root._reloadingSettings)
                 return;
             root.dataRevision++;
             root.reloadLanguage();
@@ -128,17 +170,35 @@ PluginSettings {
     Connections {
         target: providerSelect
         function onValueChanged() {
+            if (!root.serviceReady || root._reloadingSettings)
+                return;
             const map = root.loadValue("permissionModes", {}) || {};
             const canAsk = providerCanAskFirst;
-            const want = map[providerSelect.value] !== undefined
-                    ? map[providerSelect.value]
-                    : (canAsk ? "confirm" : "auto");
+            const want = !canAsk ? "auto"
+                    : (map[providerSelect.value] !== undefined ? map[providerSelect.value] : "auto");
             if (permissionSelect.value !== want)
                 permissionSelect.value = want;
             // The model is per provider too, and StringSetting reads its value
             // once at creation: without this the field kept the previous
             // provider's id while the chat already used the restored one.
             Qt.callLater(modelSetting.loadValue);
+        }
+    }
+
+    // Keep the per-provider permission map synced when edited in Settings,
+    // even if no chat panel instance has processed the change yet.
+    Connections {
+        target: permissionSelect
+        function onValueChanged() {
+            if (!root.serviceReady || root._reloadingSettings)
+                return;
+            const pid = providerSelect.value || "claude";
+            const raw = root.loadValue("permissionModes", {}) || {};
+            if (raw[pid] === permissionSelect.value)
+                return;
+            const next = Object.assign({}, raw);
+            next[pid] = permissionSelect.value;
+            root.saveValue("permissionModes", next);
         }
     }
 
@@ -212,9 +272,11 @@ PluginSettings {
                     picked = value;
             }
             onSliderValueChanged: v => picked = v
-            onSliderDragFinished: {
-                if (picked !== num.storedValue)
-                    root.saveValue(num.settingKey, picked);
+            onSliderDragFinished: finalValue => {
+                const v = root._clampInt(finalValue, picked, num.minimum, num.maximum);
+                picked = v;
+                if (v !== num.storedValue)
+                    root.saveValue(num.settingKey, v);
             }
             Connections {
                 target: num
@@ -362,6 +424,131 @@ PluginSettings {
     // entries. Keys are never shown here: they live in the registry's "keys"
     // section, managed via provider_secrets.py (the CvcKeySetting pattern).
     readonly property string registryScript: decodeURIComponent(String(Qt.resolvedUrl("registry.py")).replace(/^file:\/\//, ""))
+    readonly property string ttsScript: decodeURIComponent(String(Qt.resolvedUrl("tts.py")).replace(/^file:\/\//, ""))
+
+    // Local Piper models discovered via `tts.py voices`.
+    property var piperVoiceIds: ["ru_RU-ruslan-medium", "ru_RU-dmitri-medium", "ru_RU-denis-medium"]
+    property bool ttsTestPlaying: false
+    property string ttsTestStatus: ""
+
+    readonly property var piperVoiceOptions: {
+        const list = [];
+        for (const id of piperVoiceIds)
+            list.push({ label: id, value: id });
+        return list;
+    }
+
+    readonly property var sileroVoiceOptions: [
+        { label: "eugene (RU, мужской, 48 кГц)", value: "eugene" },
+        { label: "xenia (RU, женский, 48 кГц)", value: "xenia" },
+        { label: "aidar (RU, мужской, 48 кГц)", value: "aidar" },
+        { label: "baya (RU, женский, 48 кГц)", value: "baya" },
+        { label: "kseniya (RU, женский, 48 кГц)", value: "kseniya" }
+    ]
+
+    readonly property var edgeVoiceOptions: [
+        { label: "ru-RU-DmitryNeural (RU, male)", value: "ru-RU-DmitryNeural" },
+        { label: "ru-RU-SvetlanaNeural (RU, female)", value: "ru-RU-SvetlanaNeural" },
+        { label: "en-US-AndrewNeural (EN, male)", value: "en-US-AndrewNeural" },
+        { label: "en-US-JennyNeural (EN, female)", value: "en-US-JennyNeural" }
+    ]
+
+    Process {
+        id: voicesListProc
+        command: ["python3", root.ttsScript, "voices"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const data = JSON.parse(String(text).trim());
+                    if (data && Array.isArray(data.piper) && data.piper.length > 0) {
+                        root.piperVoiceIds = data.piper;
+                        if (piperVoiceSelect) Qt.callLater(piperVoiceSelect.loadValue);
+                    }
+                } catch (e) {}
+            }
+        }
+    }
+
+    Process {
+        id: ttsTestProc
+        property string backendVal: "silero"
+        property string voiceVal: "eugene"
+        property string fallbackVal: "eugene"
+        property string fallbackPiperVal: "ru_RU-ruslan-medium"
+        property string speedVal: "1.00"
+        property string langVal: "ru"
+        property string phraseVal: ""
+        property string venvVal: ""
+        stdinEnabled: true
+        command: {
+            var env = (venvVal ? ("DMS_AGENT_SPEECH_VENV=" + root._shq(venvVal) + " ") : "")
+                + "DMS_AGENT_TTS_FALLBACK_PIPER=" + root._shq(fallbackPiperVal) + " ";
+            var cmd = env + "python3 " + root._shq(root.ttsScript) + " speak"
+                + " --backend " + root._shq(backendVal)
+                + " --voice " + root._shq(voiceVal)
+                + " --fallback-voice " + root._shq(fallbackVal)
+                + " --speed " + root._shq(speedVal)
+                + " --lang " + root._shq(langVal)
+                + " --wait -";
+            return ["bash", "-lc", cmd];
+        }
+        onStarted: {
+            write(phraseVal);
+            stdinEnabled = false;
+        }
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const res = JSON.parse(String(text).trim());
+                    if (!res.ok && res.error) root.ttsTestStatus = String(res.error);
+                } catch (e) {}
+            }
+        }
+        stderr: StdioCollector {}
+        onExited: {
+            root.ttsTestPlaying = false;
+            if (root.ttsTestStatus === I18n.t(root.uiLanguage, "settings.ttsTest.playing"))
+                root.ttsTestStatus = "";
+        }
+    }
+
+    Process {
+        id: ttsTestStopProc
+        command: ["python3", root.ttsScript, "stop"]
+    }
+
+    function _shq(s) {
+        return "'" + String(s).replace(/'/g, "'\"'\"'") + "'";
+    }
+
+    function runTtsTest() {
+        if (ttsTestPlaying) {
+            ttsTestStopProc.running = true;
+            ttsTestPlaying = false;
+            ttsTestStatus = "";
+            return;
+        }
+        const backend = ttsBackendSelect ? ttsBackendSelect.value : "silero";
+        if (backend === "off") return;
+        const speedPct = root._clampInt(root.loadValue("ttsSpeedPercent", 100), 100, 75, 150);
+        ttsTestProc.backendVal = backend;
+        ttsTestProc.voiceVal = backend === "edge"
+            ? (edgeVoiceSelect ? edgeVoiceSelect.value : "ru-RU-DmitryNeural")
+            : (backend === "piper"
+                ? (piperVoiceSelect ? piperVoiceSelect.value : "ru_RU-ruslan-medium")
+                : (sileroVoiceSelect ? sileroVoiceSelect.value : "eugene"));
+        ttsTestProc.fallbackVal = sileroVoiceSelect ? sileroVoiceSelect.value : "eugene";
+        ttsTestProc.fallbackPiperVal = piperVoiceSelect ? piperVoiceSelect.value : "ru_RU-ruslan-medium";
+        ttsTestProc.speedVal = (speedPct / 100.0).toFixed(2);
+        ttsTestProc.langVal = root.uiLanguage === "en" ? "en" : "ru";
+        ttsTestProc.phraseVal = I18n.t(root.uiLanguage, "settings.ttsTest.phrase");
+        ttsTestProc.venvVal = String(root.loadValue("speechVenv", "") || "").trim();
+        ttsTestProc.stdinEnabled = true;
+        ttsTestPlaying = true;
+        ttsTestStatus = I18n.t(root.uiLanguage, "settings.ttsTest.playing");
+        ttsTestProc.running = true;
+    }
 
     component RegistryProviders: Column {
         id: regProviders
@@ -1355,7 +1542,7 @@ PluginSettings {
                     settingKey: "permissionMode"
                     label: I18n.t(root.uiLanguage, "settings.permissions.label")
                     description: permissionModeDesc
-                    defaultValue: "confirm"
+                    defaultValue: "auto"
                     options: permissionModeOptions
                 }
 
@@ -1597,6 +1784,51 @@ PluginSettings {
                 }
 
                 SavedSelection {
+                    settingKey: "voiceMicMode"
+                    label: I18n.t(root.uiLanguage, "settings.voiceMicMode.label")
+                    description: I18n.t(root.uiLanguage, "settings.voiceMicMode.desc")
+                    defaultValue: "dictate"
+                    options: [
+                        { label: I18n.t(root.uiLanguage, "settings.voiceMicMode.dictate"), value: "dictate" },
+                        { label: I18n.t(root.uiLanguage, "settings.voiceMicMode.dialog"), value: "dialog" }
+                    ]
+                }
+
+                StringSetting {
+                    settingKey: "voiceDialogHotkey"
+                    label: I18n.t(root.uiLanguage, "settings.voiceHotkey.label")
+                    description: I18n.t(root.uiLanguage, "settings.voiceHotkey.desc")
+                    placeholder: I18n.t(root.uiLanguage, "settings.voiceHotkey.placeholder")
+                    defaultValue: ""
+                }
+
+                ToggleSetting {
+                    id: silenceStopToggle
+                    settingKey: "voiceSilenceStop"
+                    label: I18n.t(root.uiLanguage, "settings.silenceStop.label")
+                    description: I18n.t(root.uiLanguage, "settings.silenceStop.desc")
+                    defaultValue: true
+                }
+
+                NumberSetting {
+                    visible: silenceStopToggle.value
+                    settingKey: "voiceSilenceMs"
+                    label: I18n.t(root.uiLanguage, "settings.silenceMs.label")
+                    description: I18n.t(root.uiLanguage, "settings.silenceMs.desc")
+                    defaultValue: 1500
+                    minimum: 800
+                    maximum: 3000
+                    unit: " ms"
+                }
+
+                ToggleSetting {
+                    settingKey: "voiceFollowUp"
+                    label: I18n.t(root.uiLanguage, "settings.followUp.label")
+                    description: I18n.t(root.uiLanguage, "settings.followUp.desc")
+                    defaultValue: true
+                }
+
+                SavedSelection {
                     settingKey: "voiceModel"
                     label: I18n.t(root.uiLanguage, "settings.whisper.label")
                     description: I18n.t(root.uiLanguage, "settings.whisper.desc")
@@ -1639,6 +1871,126 @@ PluginSettings {
                     description: I18n.t(root.uiLanguage, "settings.venv.desc")
                     placeholder: I18n.t(root.uiLanguage, "settings.venv.placeholder")
                     defaultValue: ""
+                }
+            }
+        }
+
+        StyledRect {
+            width: parent.width
+            height: ttsCol.implicitHeight + Theme.spacingL * 2
+            radius: Theme.cornerRadius
+            color: Theme.surfaceContainerHigh
+
+            Column {
+                id: ttsCol
+                x: Theme.spacingL
+                y: Theme.spacingL
+                width: parent.width - Theme.spacingL * 2
+                spacing: Theme.spacingM
+
+                StyledText {
+                    text: I18n.t(root.uiLanguage, "settings.section.tts")
+                    font.pixelSize: Theme.fontSizeMedium
+                    font.weight: Font.Bold
+                    color: Theme.surfaceText
+                }
+
+                SavedSelection {
+                    id: ttsBackendSelect
+                    settingKey: "ttsBackend"
+                    label: I18n.t(root.uiLanguage, "settings.ttsBackend.label")
+                    description: I18n.t(root.uiLanguage, "settings.ttsBackend.desc")
+                    defaultValue: "silero"
+                    options: [
+                        { label: I18n.t(root.uiLanguage, "settings.ttsBackend.silero"), value: "silero" },
+                        { label: I18n.t(root.uiLanguage, "settings.ttsBackend.edge"), value: "edge" },
+                        { label: I18n.t(root.uiLanguage, "settings.ttsBackend.piper"), value: "piper" },
+                        { label: I18n.t(root.uiLanguage, "settings.ttsBackend.off"), value: "off" }
+                    ]
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: Theme.spacingM
+                    visible: ttsBackendSelect.value !== "off"
+
+                    SavedSelection {
+                        settingKey: "ttsAutoMode"
+                        label: I18n.t(root.uiLanguage, "settings.ttsAutoMode.label")
+                        description: I18n.t(root.uiLanguage, "settings.ttsAutoMode.desc")
+                        defaultValue: "voice"
+                        options: [
+                            { label: I18n.t(root.uiLanguage, "settings.ttsAutoMode.voice"), value: "voice" },
+                            { label: I18n.t(root.uiLanguage, "settings.ttsAutoMode.always"), value: "always" },
+                            { label: I18n.t(root.uiLanguage, "settings.ttsAutoMode.manual"), value: "manual" }
+                        ]
+                    }
+
+                    SavedSelection {
+                        id: edgeVoiceSelect
+                        visible: ttsBackendSelect.value === "edge"
+                        settingKey: "ttsEdgeVoice"
+                        label: I18n.t(root.uiLanguage, "settings.ttsEdgeVoice.label")
+                        description: I18n.t(root.uiLanguage, "settings.ttsEdgeVoice.desc")
+                        defaultValue: "ru-RU-DmitryNeural"
+                        options: root.edgeVoiceOptions
+                    }
+
+                    SavedSelection {
+                        id: sileroVoiceSelect
+                        visible: ttsBackendSelect.value === "silero" || ttsBackendSelect.value === "edge"
+                        settingKey: "ttsSileroVoice"
+                        label: I18n.t(root.uiLanguage, ttsBackendSelect.value === "edge"
+                            ? "settings.ttsSileroVoice.fallbackLabel" : "settings.ttsSileroVoice.label")
+                        description: I18n.t(root.uiLanguage, "settings.ttsSileroVoice.desc")
+                        defaultValue: "eugene"
+                        options: root.sileroVoiceOptions
+                    }
+
+                    SavedSelection {
+                        id: piperVoiceSelect
+                        visible: ttsBackendSelect.value === "piper"
+                        settingKey: "ttsPiperVoice"
+                        label: I18n.t(root.uiLanguage, "settings.ttsPiperVoice.label")
+                        description: I18n.t(root.uiLanguage, "settings.ttsPiperVoice.desc")
+                        defaultValue: "ru_RU-ruslan-medium"
+                        options: root.piperVoiceOptions
+                    }
+
+                    NumberSetting {
+                        settingKey: "ttsSpeedPercent"
+                        label: I18n.t(root.uiLanguage, "settings.ttsSpeed.label")
+                        description: I18n.t(root.uiLanguage, "settings.ttsSpeed.desc")
+                        defaultValue: 100
+                        minimum: 75
+                        maximum: 150
+                        unit: "%"
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: Theme.spacingM
+                        DankButton {
+                            text: I18n.t(root.uiLanguage, root.ttsTestPlaying ? "settings.ttsTest.stop" : "settings.ttsTest.btn")
+                            onClicked: root.runTtsTest()
+                        }
+                        StyledText {
+                            visible: root.ttsTestStatus !== ""
+                            text: root.ttsTestStatus
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    StringSetting {
+                        settingKey: "speechVenv"
+                        label: I18n.t(root.uiLanguage, "settings.speechVenv.label")
+                        description: I18n.t(root.uiLanguage, "settings.speechVenv.desc")
+                        placeholder: I18n.t(root.uiLanguage, "settings.speechVenv.placeholder")
+                        defaultValue: ""
+                    }
                 }
             }
         }
