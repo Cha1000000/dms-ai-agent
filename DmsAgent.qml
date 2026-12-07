@@ -152,6 +152,10 @@ PluginComponent {
         AgentService.ttsSpeedPercent = _clampInt(pluginData.ttsSpeedPercent, 100, 75, 150);
         AgentService.speechVenv = pluginData.speechVenv || "";
         AgentService.ttsMuted = pluginData.ttsMuted === true;
+        AgentService.wakeEnabled = pluginData.wakeEnabled === true;
+        AgentService.wakePhrases = pluginData.wakePhrases || "привет джарвис, эй джарвис, слыш джарвис";
+        AgentService.wakeChime = pluginData.wakeChime !== false;
+        AgentService.wakeToggleHotkey = pluginData.wakeToggleHotkey || "";
         var recent = Array.isArray(pluginData.recentWorkDirs) ? pluginData.recentWorkDirs : [];
         // A directory chosen before the list existed still belongs in it.
         if (pluginData.workDir && recent.indexOf(pluginData.workDir) < 0) recent = [pluginData.workDir].concat(recent);
@@ -176,8 +180,8 @@ PluginComponent {
         AgentTheme.apply(pluginData);
         AgentService.updateNotify = pluginData.updateNotify === true;
         AgentService.checkForUpdates();
-        if (pluginData.hotkey !== undefined || pluginData.voiceDialogHotkey !== undefined)
-            AgentService.applyHotkeys(pluginData.hotkey || "", pluginData.voiceDialogHotkey || "");
+        if (pluginData.hotkey !== undefined || pluginData.voiceDialogHotkey !== undefined || pluginData.wakeToggleHotkey !== undefined)
+            AgentService.applyHotkeys(pluginData.hotkey || "", pluginData.voiceDialogHotkey || "", pluginData.wakeToggleHotkey || "");
     }
 
     PanelWindow {
@@ -194,8 +198,9 @@ PluginComponent {
             if (AgentService.voiceWarmup) AgentService.warmupVoice();
         }
         function hide() {
-            // Closing the chat mid-dictation or mid-speech stops both cleanly.
+            // Closing the chat mid-dictation, mid-wake-capture or mid-speech stops cleanly.
             if (AgentService.voiceState === "recording") AgentService.cancelVoice();
+            if (AgentService.wakeListeningActive) AgentService.cancelWakeListening();
             if (AgentService.ttsSpeaking) AgentService.stopTts(true);
             isVisible = false; AgentService.setPanelVisible(root.screenName, false);
             animScale = 0.92; animOpacity = 0.0;
@@ -388,8 +393,26 @@ PluginComponent {
             }
             StyledText {
                 anchors.verticalCenter: parent.verticalCenter
-                text: AgentService.busy ? "Working..." : AgentService.pillLabel
+                text: AgentService.busy ? "Working..."
+                    : (AgentService.wakeListeningActive ? AgentService.tr("pill.wakeListening") : AgentService.pillLabel)
                 color: Theme.surfaceText; font.pixelSize: Theme.fontSizeSmall
+            }
+            Rectangle {
+                id: wakeDot
+                visible: AgentService.wakeEnabled
+                width: 7; height: 7; radius: 3.5
+                anchors.verticalCenter: parent.verticalCenter
+                color: (AgentService.wakeListeningActive || AgentService.wakeState === "triggered" || AgentService.wakeState === "error")
+                    ? AgentTheme.error
+                    : (AgentService.wakeState === "paused" ? "#f59e0b" : "#22c55e")
+                opacity: 1.0
+                SequentialAnimation on opacity {
+                    running: AgentService.wakeEnabled && (AgentService.wakeState === "listening" || AgentService.wakeState === "triggered" || AgentService.wakeListeningActive)
+                    loops: Animation.Infinite
+                    onRunningChanged: if (!running) wakeDot.opacity = 1.0
+                    NumberAnimation { to: 0.35; duration: (AgentService.wakeListeningActive || AgentService.wakeState === "triggered") ? 350 : 1200; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1.0; duration: (AgentService.wakeListeningActive || AgentService.wakeState === "triggered") ? 350 : 1200; easing.type: Easing.InOutSine }
+                }
             }
         }
     }
@@ -414,10 +437,22 @@ PluginComponent {
                 text: AgentService.busy ? "..." : "AI"
                 color: Theme.surfaceText; font.pixelSize: Theme.fontSizeSmall
             }
+            Rectangle {
+                visible: AgentService.wakeEnabled
+                width: 6; height: 6; radius: 3
+                anchors.horizontalCenter: parent.horizontalCenter
+                color: (AgentService.wakeListeningActive || AgentService.wakeState === "triggered" || AgentService.wakeState === "error")
+                    ? AgentTheme.error
+                    : (AgentService.wakeState === "paused" ? "#f59e0b" : "#22c55e")
+            }
         }
     }
 
     pillClickAction: function() {
         agentPanel.toggle();
+    }
+
+    pillRightClickAction: function() {
+        AgentService.toggleWake();
     }
 }

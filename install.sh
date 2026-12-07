@@ -8,9 +8,9 @@
 #   --hotkey KEY        niri hotkey for the chat, e.g. Mod+Space (default: none)
 #   --no-voice          skip voice input setup (Python venv + Whisper model)
 #   --voice-venv PATH   reuse an existing venv with faster-whisper instead of creating one
-#   --no-tts            skip speech output setup (Piper + Edge TTS venv & voice)
-#   --speech-venv PATH  reuse an existing venv with piper-tts and edge-tts
-#   --no-model          do not pre-download the Whisper/Piper models
+#   --no-tts            skip speech output & wake-word setup (TTS + Vosk venv & models)
+#   --speech-venv PATH  reuse an existing venv with torch, piper-tts, edge-tts and vosk
+#   --no-model          do not pre-download the Whisper/Silero/Piper/Vosk models
 #
 # Safe to re-run: it updates the plugin in place and only adds what is missing.
 
@@ -27,6 +27,10 @@ SILERO_DIR="$VOICES_DIR/silero"
 SILERO_MODEL="v5_6_ru.pt"
 SILERO_URL="https://models.silero.ai/models/tts/ru/v5_6_ru.pt"
 DEFAULT_PIPER_VOICE="ru_RU-ruslan-medium"
+MODELS_DIR="$DATA_DIR/models"
+VOSK_MODEL="vosk-model-small-ru-0.22"
+VOSK_URL_PRIMARY="https://huggingface.co/localstack/vosk-models/resolve/main/vosk-model-small-ru-0.22.zip"
+VOSK_URL_FALLBACK="https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip"
 NIRI_CONFIG="$CONFIG_HOME/niri/config.kdl"
 INCLUDE_LINE='include optional=true "dms-ai-agent.kdl"'
 
@@ -182,11 +186,16 @@ if [ "$WITH_TTS" = 1 ]; then
         "$SPEECH_VENV/bin/python" -c "import torch, piper_tts, edge_tts" 2>/dev/null \
             || fail "$REUSE_SPEECH_VENV lacks torch, piper-tts or edge-tts"
         ok "torch, piper-tts and edge-tts found in $REUSE_SPEECH_VENV"
+        "$SPEECH_VENV/bin/python" -c "import vosk" 2>/dev/null \
+            && ok "vosk found in $REUSE_SPEECH_VENV" \
+            || warn "vosk not found in $REUSE_SPEECH_VENV — wake word will be unavailable"
     else
         speech_pip_install piper-tts edge-tts || fail "could not install piper-tts / edge-tts into $SPEECH_VENV"
         speech_pip_install torch --index-url https://download.pytorch.org/whl/cpu \
             || warn "could not install CPU torch — Silero v5 will fall back to Piper"
-        ok "Silero v5 (CPU torch), piper-tts and edge-tts installed"
+        speech_pip_install vosk \
+            || warn "could not install vosk — wake word will be unavailable"
+        ok "Silero v5 (CPU torch), piper-tts, edge-tts and vosk installed"
     fi
 
     if [ "$WITH_MODEL" = 1 ]; then
@@ -207,6 +216,23 @@ if [ "$WITH_TTS" = 1 ]; then
             "$SPEECH_VENV/bin/python" -m piper_tts.download_voices --data-dir "$VOICES_DIR" "$DEFAULT_PIPER_VOICE" >/dev/null 2>&1 \
                 && ok "Piper voice $DEFAULT_PIPER_VOICE ready" \
                 || warn "Piper voice download failed — run: $SPEECH_VENV/bin/python -m piper_tts.download_voices --data-dir $VOICES_DIR $DEFAULT_PIPER_VOICE"
+        fi
+        mkdir -p "$MODELS_DIR"
+        if [ -d "$MODELS_DIR/$VOSK_MODEL" ]; then
+            ok "Vosk wake model $VOSK_MODEL already installed"
+        else
+            echo "  downloading Vosk wake model '$VOSK_MODEL' (one time, ~44 MB)..."
+            vosk_zip="$(mktemp)"
+            if curl -fsSL -o "$vosk_zip" "$VOSK_URL_PRIMARY" || curl -fsSL -o "$vosk_zip" "$VOSK_URL_FALLBACK"; then
+                if python3 -m zipfile -e "$vosk_zip" "$MODELS_DIR" >/dev/null 2>&1; then
+                    ok "Vosk wake model $VOSK_MODEL ready"
+                else
+                    warn "could not extract $VOSK_MODEL zip"
+                fi
+            else
+                warn "Vosk model download failed — download $VOSK_URL_PRIMARY into $MODELS_DIR"
+            fi
+            rm -f "$vosk_zip"
         fi
     fi
 fi

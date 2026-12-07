@@ -425,6 +425,9 @@ PluginSettings {
     // section, managed via provider_secrets.py (the CvcKeySetting pattern).
     readonly property string registryScript: decodeURIComponent(String(Qt.resolvedUrl("registry.py")).replace(/^file:\/\//, ""))
     readonly property string ttsScript: decodeURIComponent(String(Qt.resolvedUrl("tts.py")).replace(/^file:\/\//, ""))
+    readonly property string wakeScript: decodeURIComponent(String(Qt.resolvedUrl("wake.py")).replace(/^file:\/\//, ""))
+    readonly property string wakeChimeAsset: decodeURIComponent(String(Qt.resolvedUrl("assets/chime.wav")).replace(/^file:\/\//, ""))
+    property var wakeStatusInfo: null
 
     // Local Piper models discovered via `tts.py voices`.
     property var piperVoiceIds: ["ru_RU-ruslan-medium", "ru_RU-dmitri-medium", "ru_RU-denis-medium"]
@@ -516,6 +519,38 @@ PluginSettings {
     Process {
         id: ttsTestStopProc
         command: ["python3", root.ttsScript, "stop"]
+    }
+
+    Process {
+        id: wakeStatusProc
+        property string venvVal: ""
+        command: {
+            var cmd = ["python3", root.wakeScript, "status"];
+            if (venvVal && venvVal.trim() !== "")
+                cmd.push("--venv", venvVal.trim());
+            return cmd;
+        }
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    root.wakeStatusInfo = JSON.parse(String(text).trim());
+                } catch (e) {
+                    root.wakeStatusInfo = null;
+                }
+            }
+        }
+    }
+
+    Process {
+        id: wakeChimeTestProc
+        command: ["pw-play", root.wakeChimeAsset]
+    }
+
+    function refreshWakeStatus() {
+        wakeStatusProc.venvVal = String(root.loadValue("speechVenv", "") || "").trim();
+        wakeStatusProc.running = false;
+        wakeStatusProc.running = true;
     }
 
     function _shq(s) {
@@ -1989,6 +2024,125 @@ PluginSettings {
                         label: I18n.t(root.uiLanguage, "settings.speechVenv.label")
                         description: I18n.t(root.uiLanguage, "settings.speechVenv.desc")
                         placeholder: I18n.t(root.uiLanguage, "settings.speechVenv.placeholder")
+                        defaultValue: ""
+                    }
+                }
+            }
+        }
+
+        StyledRect {
+            width: parent.width
+            height: wakeCol.implicitHeight + Theme.spacingL * 2
+            radius: Theme.cornerRadius
+            color: Theme.surfaceContainerHigh
+
+            Column {
+                id: wakeCol
+                x: Theme.spacingL
+                y: Theme.spacingL
+                width: parent.width - Theme.spacingL * 2
+                spacing: Theme.spacingM
+
+                StyledText {
+                    text: I18n.t(root.uiLanguage, "settings.section.wake")
+                    font.pixelSize: Theme.fontSizeMedium
+                    font.weight: Font.Bold
+                    color: Theme.surfaceText
+                }
+
+                ToggleSetting {
+                    id: wakeEnabledToggle
+                    settingKey: "wakeEnabled"
+                    label: I18n.t(root.uiLanguage, "settings.wakeEnabled.label")
+                    description: I18n.t(root.uiLanguage, "settings.wakeEnabled.desc")
+                    defaultValue: false
+                    onValueChanged: {
+                        if (value) root.refreshWakeStatus();
+                    }
+                }
+
+                Column {
+                    width: parent.width
+                    spacing: Theme.spacingM
+                    visible: wakeEnabledToggle.value
+
+                    StyledRect {
+                        id: wakeStatusBox
+                        width: parent.width
+                        height: wakeStatusRow.implicitHeight + Theme.spacingS * 2
+                        radius: Theme.cornerRadius - Theme.spacingXXS
+                        color: Theme.surfaceContainerHighest
+
+                        readonly property bool wakeReady: !!(root.wakeStatusInfo && root.wakeStatusInfo.model_installed && root.wakeStatusInfo.vosk_installed)
+
+                        RowLayout {
+                            id: wakeStatusRow
+                            anchors.fill: parent
+                            anchors.margins: Theme.spacingS
+                            spacing: Theme.spacingS
+
+                            Rectangle {
+                                width: 8; height: 8; radius: 4
+                                Layout.alignment: Qt.AlignVCenter
+                                color: !root.wakeStatusInfo ? Theme.surfaceVariantText
+                                    : (wakeStatusBox.wakeReady ? "#22c55e" : "#f59e0b")
+                            }
+
+                            StyledText {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceText
+                                text: {
+                                    if (!root.wakeStatusInfo)
+                                        return I18n.t(root.uiLanguage, "settings.wakeStatus.checking");
+                                    if (!root.wakeStatusInfo.vosk_installed)
+                                        return I18n.t(root.uiLanguage, "settings.wakeStatus.missingVosk");
+                                    if (!root.wakeStatusInfo.model_installed)
+                                        return I18n.t(root.uiLanguage, "settings.wakeStatus.missingModel");
+                                    var dir = String(root.wakeStatusInfo.model_dir || "");
+                                    var base = dir.split("/").pop() || "vosk-model-small-ru-0.22";
+                                    return I18n.t(root.uiLanguage, "settings.wakeStatus.ready", { model: base });
+                                }
+                            }
+                        }
+                    }
+
+                    StringSetting {
+                        settingKey: "wakePhrases"
+                        label: I18n.t(root.uiLanguage, "settings.wakePhrases.label")
+                        description: I18n.t(root.uiLanguage, "settings.wakePhrases.desc")
+                        placeholder: I18n.t(root.uiLanguage, "settings.wakePhrases.placeholder")
+                        defaultValue: "привет джарвис, эй джарвис, слыш джарвис"
+                    }
+
+                    ToggleSetting {
+                        id: wakeChimeToggle
+                        settingKey: "wakeChime"
+                        label: I18n.t(root.uiLanguage, "settings.wakeChime.label")
+                        description: I18n.t(root.uiLanguage, "settings.wakeChime.desc")
+                        defaultValue: true
+                    }
+
+                    RowLayout {
+                        width: parent.width
+                        spacing: Theme.spacingM
+                        visible: wakeChimeToggle.value
+                        DankButton {
+                            text: I18n.t(root.uiLanguage, "settings.wakeChime.test")
+                            onClicked: {
+                                wakeChimeTestProc.running = false;
+                                wakeChimeTestProc.running = true;
+                            }
+                        }
+                    }
+
+                    StringSetting {
+                        settingKey: "wakeToggleHotkey"
+                        label: I18n.t(root.uiLanguage, "settings.wakeHotkey.label")
+                        description: I18n.t(root.uiLanguage, "settings.wakeHotkey.desc")
+                        placeholder: I18n.t(root.uiLanguage, "settings.wakeHotkey.placeholder")
                         defaultValue: ""
                     }
                 }

@@ -458,6 +458,20 @@ Singleton {
     property string ttsActiveEngine: ""
     readonly property string ttsScript: decodeURIComponent(String(Qt.resolvedUrl("tts.py")).replace(/^file:\/\//, ""))
 
+    // --- Wake Word (hands-free activation via wake.py + Vosk CPU) ---
+    property bool wakeEnabled: false
+    property string wakePhrases: "привет джарвис, эй джарвис, слыш джарвис"
+    property bool wakeChime: true
+    property string wakeToggleHotkey: ""
+    property string wakeState: "off"            // off | starting | listening | paused | triggered | error
+    property string wakeError: ""
+    property bool wakeListeningActive: false
+    readonly property string wakeScript: decodeURIComponent(String(Qt.resolvedUrl("wake.py")).replace(/^file:\/\//, ""))
+    readonly property string wakeChimeAsset: decodeURIComponent(String(Qt.resolvedUrl("assets/chime.wav")).replace(/^file:\/\//, ""))
+    readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
+    readonly property string voiceBusyMarker: runtimeDir + "/dms-agent-voice.busy"
+    property var _wakeProcess: null
+
     property bool voiceDialogActive: false
     property bool voiceFollowUpListening: false
     property int voiceFollowUpRemaining: 5
@@ -494,6 +508,14 @@ Singleton {
     // Recording is split into 2-minute chunks; each chunk is transcribed as
     // soon as it's ready, text is appended to the input field incrementally.
     property string voiceState: "idle"    // idle | recording | transcribing
+    onVoiceStateChanged: {
+        // Keep wake.py's EchoGuard informed while manual dictation, speaker
+        // capture, or the follow-up window holds the microphone.
+        if (voiceState === "recording")
+            runQuietExit("touch " + shellQuote(voiceBusyMarker), null);
+        else
+            runQuietExit("rm -f " + shellQuote(voiceBusyMarker), null);
+    }
     property int voiceSeconds: 0
     property string voiceError: ""
     property bool voiceWarmupInProgress: false
@@ -618,6 +640,161 @@ Singleton {
         interval: 400; repeat: true
         running: root.ttsSpeaking
         onTriggered: root._pollTtsStatus()
+    }
+
+    // --- Wake Word daemon lifecycle ---
+    Component {
+        id: wakeRunner
+        Process {
+            id: wakeProc
+            property string shellCmd: ""
+            command: ["bash", "-lc", shellCmd]
+            stdout: SplitParser {
+                onRead: data => {
+                    if (root._wakeProcess === wakeProc) root._handleWakeEvent(data);
+                }
+            }
+            stderr: StdioCollector {}
+            onExited: {
+                if (root._wakeProcess === wakeProc) {
+                    root._wakeProcess = null;
+                    root.wakeListeningActive = false;
+                    if (root.wakeEnabled && root.wakeState !== "error") {
+                        root.wakeState = "starting";
+                        wakeCrashRestartTimer.restart();
+                    } else if (!root.wakeEnabled) {
+                        root.wakeState = "off";
+                    }
+                }
+                wakeProc.destroy(1000);
+            }
+        }
+    }
+
+    Timer {
+        id: wakeRestartTimer
+        interval: 300
+        onTriggered: root._syncWakeDaemon()
+    }
+
+    Timer {
+        id: wakeCrashRestartTimer
+        interval: 3000
+        onTriggered: {
+            if (root.wakeEnabled && !root._wakeProcess) root._syncWakeDaemon();
+        }
+    }
+
+    onWakeEnabledChanged: _scheduleWakeSync()
+    onWakePhrasesChanged: if (wakeEnabled) _scheduleWakeSync()
+    onWakeChimeChanged: if (wakeEnabled) _scheduleWakeSync()
+    onVoiceDeviceChanged: if (wakeEnabled) _scheduleWakeSync()
+    onVoiceSilenceMsChanged: if (wakeEnabled) _scheduleWakeSync()
+    onSpeechVenvChanged: if (wakeEnabled) _scheduleWakeSync()
+    onVoiceModelChanged: if (wakeEnabled) _scheduleWakeSync()
+    onVoiceLanguageChanged: if (wakeEnabled) _scheduleWakeSync()
+    onVoiceVenvChanged: if (wakeEnabled) _scheduleWakeSync()
+
+    function _scheduleWakeSync() {
+        wakeCrashRestartTimer.stop();
+        if (!wakeEnabled) {
+            wakeRestartTimer.stop();
+            stopWakeDaemon();
+            return;
+        }
+        wakeRestartTimer.restart();
+    }
+
+    function stopWakeDaemon() {
+        wakeCrashRestartTimer.stop();
+        var proc = _wakeProcess;
+        _wakeProcess = null;
+        wakeListeningActive = false;
+        if (proc) {
+            try { proc.signal(15); } catch (e) {}
+        }
+        wakeState = "off";
+        wakeError = "";
+    }
+
+    function cancelWakeListening() {
+        if (!wakeListeningActive) return;
+        wakeListeningActive = false;
+        if (wakeEnabled) {
+            stopWakeDaemon();
+            wakeRestartTimer.restart();
+        } else {
+            wakeState = "off";
+        }
+    }
+
+    function toggleWake() {
+        wakeEnabled = !wakeEnabled;
+        settingChosen("wakeEnabled", wakeEnabled);
+        return wakeEnabled ? "on" : "off";
+    }
+
+    function _syncWakeDaemon() {
+        stopWakeDaemon();
+        if (!wakeEnabled) return;
+        wakeState = "starting";
+        wakeError = "";
+        var venv = (speechVenv && speechVenv.trim() !== "")
+            ? speechVenv.trim()
+            : "~/.local/share/dms-ai-agent/speech-venv";
+        var pyResolve = "VENV=" + shellQuote(venv) + "; VENV=\"${VENV/#~/$HOME}\"; "
+            + "PY=\"$VENV/bin/python\"; [ -x \"$PY\" ] || PY=python3; ";
+        var envPrefix = "DMS_AGENT_WHISPER_MODEL=" + shellQuote(voiceModel)
+            + " DMS_AGENT_WHISPER_LANG=" + shellQuote(voiceLanguage)
+            + " DMS_AGENT_WHISPER_VENV=" + shellQuote(voiceVenv)
+            + " DMS_AGENT_WHISPER_IDLE=7200 ";
+        var args = " " + shellQuote(wakeScript) + " run"
+            + " --phrases " + shellQuote(wakePhrases)
+            + " --silence-ms " + shellQuote(String(voiceSilenceMs));
+        if (voiceDevice && voiceDevice.trim() !== "")
+            args += " --target " + shellQuote(voiceDevice.trim());
+        if (wakeChime)
+            args += " --chime " + shellQuote(wakeChimeAsset);
+        // exec replaces bash so SIGTERM reaches wake.py directly and cleans up pw-record.
+        var p = wakeRunner.createObject(root, { shellCmd: pyResolve + "exec env " + envPrefix + "\"$PY\"" + args });
+        _wakeProcess = p;
+        p.running = true;
+    }
+
+    function _handleWakeEvent(line) {
+        var evt = null;
+        try { evt = JSON.parse(String(line).trim()); } catch (e) {}
+        if (!evt || !evt.event) return;
+        if (evt.event === "ready") {
+            wakeState = "listening";
+            wakeError = "";
+        } else if (evt.event === "paused") {
+            if (!wakeListeningActive) wakeState = evt.paused ? "paused" : "listening";
+        } else if (evt.event === "triggered") {
+            wakeState = "triggered";
+            wakeListeningActive = true;
+        } else if (evt.event === "submitted" || evt.event === "cancelled") {
+            wakeListeningActive = false;
+            wakeState = wakeEnabled ? "listening" : "off";
+        } else if (evt.event === "error") {
+            wakeListeningActive = false;
+            wakeState = "error";
+            wakeError = String(evt.message || "Wake word error");
+        }
+    }
+
+    function _openOnFocusedMonitor(thenFn) {
+        if (visibleScreen !== "") {
+            if (thenFn) thenFn();
+            return;
+        }
+        runQuietExit("niri msg -j focused-output 2>/dev/null", function(output) {
+            var name = "";
+            try { name = JSON.parse(String(output)).name || ""; } catch (e) {}
+            if (name) showPanelOn(name);
+            if (visibleScreen === "") showPanelOn("*");
+            if (thenFn) thenFn();
+        });
     }
 
     function _ttsEnvPrefix() {
@@ -1143,14 +1320,17 @@ Singleton {
     // set, otherwise the file install.sh created is left alone.
     property var _appliedHotkey: null
     property var _appliedVoiceHotkey: null
+    property var _appliedWakeHotkey: null
 
-    function applyHotkeys(chatKey, voiceKey) {
+    function applyHotkeys(chatKey, voiceKey, wakeKey) {
         var cKey = chatKey !== undefined && chatKey !== null ? String(chatKey) : "";
         var vKey = voiceKey !== undefined && voiceKey !== null ? String(voiceKey) : "";
-        if (cKey === _appliedHotkey && vKey === _appliedVoiceHotkey) return;
+        var wKey = wakeKey !== undefined && wakeKey !== null ? String(wakeKey) : "";
+        if (cKey === _appliedHotkey && vKey === _appliedVoiceHotkey && wKey === _appliedWakeHotkey) return;
         _appliedHotkey = cKey;
         _appliedVoiceHotkey = vKey;
-        run(shellQuote(keybindScript) + " " + shellQuote(cKey) + " " + shellQuote(vKey) + " 2>&1", function(output) {
+        _appliedWakeHotkey = wKey;
+        run(shellQuote(keybindScript) + " " + shellQuote(cKey) + " " + shellQuote(vKey) + " " + shellQuote(wKey) + " 2>&1", function(output) {
             var text = String(output).trim();
             if (text !== "" && !/^hotkey:/m.test(text))
                 runQuietExit("dms notify --app 'DMS AI Agent' 'Hotkey not applied' " + shellQuote(text.substring(0, 200)), function() {});
@@ -1158,7 +1338,7 @@ Singleton {
     }
 
     function applyHotkey(key) {
-        applyHotkeys(key, voiceDialogHotkey);
+        applyHotkeys(key, voiceDialogHotkey, wakeToggleHotkey);
     }
 
     // --- Chat panel across monitors ---
@@ -1236,18 +1416,43 @@ Singleton {
             return "opened";
         }
         function startVoiceDialog(): string {
-            if (root.visibleScreen === "") {
-                root.runQuietExit("niri msg -j focused-output 2>/dev/null", function(output) {
-                    var name = "";
-                    try { name = JSON.parse(String(output)).name || ""; } catch(e) {}
-                    if (name) root.showPanelOn(name);
-                    if (root.visibleScreen === "") root.showPanelOn("*");
-                    root.startVoiceDialog(false);
-                });
-            } else {
-                root.startVoiceDialog(false);
-            }
+            root._openOnFocusedMonitor(function() { root.startVoiceDialog(false); });
             return "listening";
+        }
+        function wakeListening(): string {
+            if (root.ttsSpeaking) root.stopTts(true);
+            root.voiceError = "";
+            root.wakeState = "triggered";
+            root.wakeListeningActive = true;
+            root._openOnFocusedMonitor(null);
+            return "listening";
+        }
+        function wakeSubmit(payloadPath: string): string {
+            root.wakeListeningActive = false;
+            root.wakeState = root.wakeEnabled ? "listening" : "off";
+            var p = String(payloadPath || "").trim();
+            // Accept only wake payload files written inside our runtime directory.
+            var prefix = root.runtimeDir + "/dms-agent-wake-";
+            if (!p || p.indexOf(prefix) !== 0 || p.indexOf("..") >= 0 || p.slice(-5) !== ".json")
+                return "rejected";
+            root.runQuietExit("cat " + root.shellQuote(p) + " 2>/dev/null; rm -f " + root.shellQuote(p), function(output) {
+                var data = null;
+                try { data = JSON.parse(String(output).trim()); } catch (e) {}
+                var text = data && data.text ? String(data.text).trim() : "";
+                if (!text) return;
+                root._openOnFocusedMonitor(function() {
+                    if (!root.busy) root.sendMessage(text, true);
+                });
+            });
+            return "submitted";
+        }
+        function wakeCancel(): string {
+            root.wakeListeningActive = false;
+            root.wakeState = root.wakeEnabled ? "listening" : "off";
+            return "cancelled";
+        }
+        function toggleWake(): string {
+            return root.toggleWake();
         }
     }
 
@@ -1328,9 +1533,13 @@ Singleton {
         // instance can exist when this one starts — wipe it, not just the
         // files older than some age. The plan requires cleanup "at the next
         // start after a crash".
-        runQuietExit("rm -rf " + shellQuote(contextDir), null);
+        runQuietExit("rm -rf " + shellQuote(contextDir) + " " + shellQuote(voiceBusyMarker), null);
         // The registry's initial load comes from its FileView (onLoaded).
         loadHistory(); refreshModels();
+    }
+
+    Component.onDestruction: {
+        stopWakeDaemon();
     }
 
     // --- Process runner ---

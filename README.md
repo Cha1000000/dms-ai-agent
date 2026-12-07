@@ -30,7 +30,7 @@ original has not changed since April 2026, and nothing is merged from it automat
 | History | always empty (path hardcoded to the author's home) | lists and resumes your agent chats |
 | Monitors | chat always opened on the first monitor | a pill on every bar, chat opens where you clicked |
 | Hotkey | manual edit of the niri config | set in plugin settings, opens on the focused monitor |
-| Voice | — | mic button with adaptive silence auto-stop, two-way voice dialog (with 5 s follow-up window), local Whisper STT and Silero v5 / Edge / Piper TTS speech output |
+| Voice | — | mic button with adaptive silence auto-stop, two-way voice dialog (with 5 s follow-up window), hands-free Wake Word (`wake.py`, Vosk CPU), local Whisper STT and Silero v5 / Edge / Piper TTS speech output |
 | Transcribing others | — | a second button listens to the speakers, for the far side of a call your mic cannot hear |
 | Showing the agent your screen | — | attach shots of the focused window to a message; the agent reads them |
 | Attachments | — | paperclip opens the desktop's own file chooser; attach any file to a message |
@@ -59,8 +59,8 @@ original has not changed since April 2026, and nothing is merged from it automat
   settings.
 - `python3`, `bash`; `git` for installing and the optional update notice (DMS itself installs plugins
   with it)
-- Voice input & speech output (TTS): PipeWire (`pw-record`, `pw-play`), `ffmpeg` (for Edge TTS MP3 decoding), and ~0.5–2 GB of disk for the Whisper model plus ~60 MB per local Piper voice;
-  an NVIDIA GPU makes Whisper near-instant (Piper runs strictly on CPU, 0 MB VRAM)
+- Voice input, speech output (TTS) & Wake Word: PipeWire (`pw-record`, `pw-play`), `ffmpeg` (for Edge TTS MP3 decoding), and ~0.5–2 GB of disk for the Whisper model plus ~140 MB for Silero v5, ~60 MB per local Piper voice and ~44 MB for the Vosk wake model;
+  an NVIDIA GPU makes Whisper near-instant (Silero v5, Piper and Vosk all run strictly on CPU, 0 MB VRAM)
 - The "attach a screenshot of the active window" button needs niri (it is the only compositor
   here that can capture a single window); the picture is read through DMS's own clipboard, so
   `wl-clipboard` is not needed
@@ -89,9 +89,9 @@ run again to update.
 | `--hotkey KEY` | niri hotkey for the chat, e.g. `Mod+Space`; none by default |
 | `--no-voice` | skip the voice input setup |
 | `--voice-venv PATH` | reuse an existing venv that already has `faster-whisper` |
-| `--no-tts` | skip the speech output setup (`piper-tts` / `edge-tts` venv & Piper voice) |
-| `--speech-venv PATH` | reuse an existing venv that already has `piper-tts` and `edge-tts` |
-| `--no-model` | don't pre-download the Whisper/Piper models (Whisper downloads on first use) |
+| `--no-tts` | skip speech output & wake-word setup (Silero/Piper/Edge TTS + Vosk venv & models) |
+| `--speech-venv PATH` | reuse an existing venv that already has `torch`, `piper-tts`, `edge-tts` and `vosk` |
+| `--no-model` | don't pre-download the Whisper/Silero/Piper/Vosk models (Whisper downloads on first use) |
 
 Then, in DMS:
 
@@ -133,7 +133,11 @@ Then, in DMS:
 | Speech engine (TTS) | `Silero v5` | *Silero v5* (100% offline on CPU, 48 kHz, 0 MB VRAM, native Russian stress), *Edge TTS* (online Microsoft neural voices with automatic fallback to Silero v5), *Piper* (lightweight offline CPU), or *Off* |
 | When to speak replies | `Voice dialog only` | speak only during voice dialog (default), always, or manually via the speaker button on each assistant bubble |
 | Voice & speed | `eugene`, `100%` | Silero v5 (`eugene`, `xenia`, `aidar`, `baya`, `kseniya`), Edge (`ru-RU-DmitryNeural`, …), or local Piper `.onnx` models; speech rate `75–150%` plus a **Test voice** button |
-| Speech venv | installer's | path to the isolated venv with `piper-tts` and `edge-tts` (`~/.local/share/dms-ai-agent/speech-venv`) |
+| Speech venv | installer's | path to the isolated venv with `torch`, `piper-tts`, `edge-tts` and `vosk` (`~/.local/share/dms-ai-agent/speech-venv`) |
+| Listen for wake phrases | off | local CPU Vosk wake-word listener (`wake.py`, ~0% CPU in silence, 0 MB VRAM); automatically pauses during Jarvis speech and calls; right-click the bar pill to mute/unmute |
+| Wake phrases | `привет джарвис, эй джарвис, слыш джарвис` | comma-separated activation phrases (2+ words recommended); supports both one-breath commands and greeting + pause |
+| Activation chime | on | short ascending tone (`assets/chime.wav`) played when a wake phrase triggers, with a **Test sound** button in settings |
+| Wake Word toggle hotkey (niri) | none | niri key combo (e.g. `Mod+Alt+M`) to mute/unmute wake listening (`dms ipc call dmsAgent toggleWake`) |
 
 ### Providers
 
@@ -234,6 +238,16 @@ Speech-to-text runs locally via [faster-whisper](https://github.com/SYSTRAN/fast
 background daemon (`tts.py`, logs at `$XDG_RUNTIME_DIR/dms-agent-tts.log`) using local CPU
 **Silero v5** (`v5_6_ru.pt`, 48 kHz, 0 MB VRAM, warm model cache with 10-minute idle exit) by
 default, with optional `edge-tts` (auto-fallback to Silero v5) and lightweight `piper-tts`.
+
+#### Hands-free Wake Word
+
+Enable **Listen for wake phrases** in **Settings → Plugins → DMS AI Agent → Wake Word** to summon
+Jarvis without touching the keyboard. `wake.py` runs `vosk-model-small-ru-0.22` strictly on CPU
+(`0 MB` VRAM, an adaptive RMS gate skips Vosk during silence) with a 2-second PCM preroll buffer so
+both *"Привет, Джарвис, который час?"* (one breath) and *"Привет, Джарвис"* + pause + command work.
+While Jarvis is speaking (`dms-agent-tts.speaking`) or manual dictation/call recording is active
+(`dms-agent-voice.busy`), the detector pauses and resets automatically to prevent echo triggers.
+Right-click the bar pill (or press your Wake Word toggle hotkey) to mute/unmute listening in one click.
 
 ### Transcribing what you hear
 

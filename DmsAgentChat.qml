@@ -558,7 +558,7 @@ Item {
                     borderWidth: 0; focusedBorderWidth: 0
                     textColor: AgentTheme.surfaceText
                     placeholderColor: AgentTheme.surfaceVariantText
-                    placeholderText: AgentService.voiceState === "recording"
+                    placeholderText: (AgentService.voiceState === "recording" || AgentService.wakeListeningActive)
                         ? AgentService.tr("input.listening")
                         : AgentService.tr("input.placeholder")
                     font.pixelSize: Theme.fontSizeMedium
@@ -586,6 +586,7 @@ Item {
                         Keys.onEscapePressed: function(event) {
                             event.accepted = true;
                             if (AgentService.voiceState === "recording") AgentService.cancelVoice();
+                            else if (AgentService.wakeListeningActive) AgentService.cancelWakeListening();
                             else if (AgentService.ttsSpeaking) AgentService.stopTts(true);
                             else chatRoot.escapePressed();
                         }
@@ -956,8 +957,8 @@ Item {
                 id: statusLine
                 Layout.fillWidth: true
                 Layout.preferredHeight: visible ? (folded ? Theme.spacingS + Theme.spacingXXS : chatRoot.rowHeight) : 0
-                readonly property string problem: AgentService.voiceError || AgentService.attachError
-                readonly property bool voiceActive: AgentService.voiceState !== "idle" || AgentService.ttsSpeaking
+                readonly property string problem: AgentService.voiceError || AgentService.attachError || (AgentService.wakeState === "error" ? AgentService.wakeError : "")
+                readonly property bool voiceActive: AgentService.voiceState !== "idle" || AgentService.ttsSpeaking || AgentService.wakeListeningActive
                 readonly property bool folded: AgentService.statusLineCollapsed && problem === "" && !voiceActive
                 visible: AgentService.busy || voiceActive || problem !== "" || AgentService.lastCost !== "" || AgentService.sessionName !== ""
 
@@ -993,7 +994,7 @@ Item {
                         width: chatRoot.gap; height: width; radius: height / 2
                         Layout.alignment: Qt.AlignVCenter
                         color: AgentService.voiceFollowUpListening ? "#22c55e"
-                            : (AgentService.voiceState === "recording" ? AgentTheme.error : AgentTheme.primary)
+                            : ((AgentService.voiceState === "recording" || AgentService.wakeListeningActive) ? AgentTheme.error : AgentTheme.primary)
                         SequentialAnimation on opacity {
                             running: AgentService.busy || statusLine.voiceActive; loops: Animation.Infinite
                             NumberAnimation { to: 0.2; duration: 600; easing.type: Easing.InOutSine }
@@ -1003,6 +1004,8 @@ Item {
 
                     StyledText {
                         text: {
+                            if (AgentService.wakeListeningActive)
+                                return AgentService.tr("status.wakeListening");
                             if (AgentService.voiceState === "recording") {
                                 if (AgentService.voiceFollowUpListening)
                                     return AgentService.tr("status.followUp", { s: AgentService.voiceFollowUpRemaining });
