@@ -156,6 +156,7 @@ PluginComponent {
         AgentService.wakePhrases = pluginData.wakePhrases || "привет джарвис, эй джарвис, слыш джарвис";
         AgentService.wakeChime = pluginData.wakeChime !== false;
         AgentService.wakeToggleHotkey = pluginData.wakeToggleHotkey || "";
+        AgentService.memoryEnabled = pluginData.memoryEnabled !== false;
         var recent = Array.isArray(pluginData.recentWorkDirs) ? pluginData.recentWorkDirs : [];
         // A directory chosen before the list existed still belongs in it.
         if (pluginData.workDir && recent.indexOf(pluginData.workDir) < 0) recent = [pluginData.workDir].concat(recent);

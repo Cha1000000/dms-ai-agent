@@ -429,11 +429,15 @@ PluginSettings {
     readonly property string wakeChimeAsset: decodeURIComponent(String(Qt.resolvedUrl("assets/chime.wav")).replace(/^file:\/\//, ""))
     readonly property string mcpClientScript: decodeURIComponent(String(Qt.resolvedUrl("mcp_client.py")).replace(/^file:\/\//, ""))
     readonly property string mcpConfigPath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/dms-agent/mcp.json"
+    readonly property string memoryScript: decodeURIComponent(String(Qt.resolvedUrl("memory_store.py")).replace(/^file:\/\//, ""))
+    readonly property string openScript: decodeURIComponent(String(Qt.resolvedUrl("openfile.py")).replace(/^file:\/\//, ""))
+    readonly property string memoryPath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/dms-agent/MEMORY.md"
     property var wakeStatusInfo: null
     property bool vramFreeBusy: false
     property string vramFreeStatus: ""
     property var mcpServersList: []
     property string mcpLoadError: ""
+    property var memoryStatusInfo: null
 
     // Local Piper models discovered via `tts.py voices`.
     property var piperVoiceIds: ["ru_RU-ruslan-medium", "ru_RU-dmitri-medium", "ru_RU-denis-medium"]
@@ -633,6 +637,35 @@ PluginSettings {
         mcpToggleProc.targetId = String(serverId);
         mcpToggleProc.targetEnabled = !!enabled;
         mcpToggleProc.running = true;
+    }
+
+    FileView {
+        path: root.memoryPath
+        watchChanges: true
+        onFileChanged: root.reloadMemoryStatus()
+    }
+
+    Process {
+        id: memoryStatusProc
+        command: ["python3", root.memoryScript, "status"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try { root.memoryStatusInfo = JSON.parse(String(text).trim()); }
+                catch (e) { root.memoryStatusInfo = null; }
+            }
+        }
+    }
+
+    Process {
+        id: openMemoryProc
+        command: ["bash", "-lc", "mkdir -p \"$(dirname " + root._shq(root.memoryPath) + ")\"; [ -f " + root._shq(root.memoryPath) + " ] || (umask 077 && printf '# Local Memory (shared across Jarvis providers)\\n\\n' > " + root._shq(root.memoryPath) + "); python3 " + root._shq(root.openScript) + " " + root._shq(root.memoryPath)]
+        onExited: root.reloadMemoryStatus()
+    }
+
+    function reloadMemoryStatus() {
+        if (memoryStatusProc.running) return;
+        memoryStatusProc.running = true;
     }
 
     function _shq(s) {
@@ -1707,6 +1740,41 @@ PluginSettings {
                     description: I18n.t(root.uiLanguage, "settings.systemPrompt.desc")
                     placeholder: I18n.t(root.uiLanguage, "settings.systemPrompt.placeholder")
                     defaultValue: ""
+                }
+
+                ToggleSetting {
+                    id: memoryEnabledToggle
+                    settingKey: "memoryEnabled"
+                    label: I18n.t(root.uiLanguage, "settings.memory.label")
+                    description: I18n.t(root.uiLanguage, "settings.memory.desc")
+                    defaultValue: true
+                }
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingM
+                    visible: memoryEnabledToggle.value
+
+                    DankButton {
+                        text: I18n.t(root.uiLanguage, "settings.memory.open")
+                        onClicked: {
+                            openMemoryProc.running = false;
+                            openMemoryProc.running = true;
+                        }
+                    }
+
+                    StyledText {
+                        Layout.fillWidth: true
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                        elide: Text.ElideRight
+                        text: (root.memoryStatusInfo && root.memoryStatusInfo.exists)
+                            ? I18n.t(root.uiLanguage, "settings.memory.status", {
+                                lines: root.memoryStatusInfo.lines || 0,
+                                max: root.memoryStatusInfo.max_lines || 200
+                            })
+                            : I18n.t(root.uiLanguage, "settings.memory.statusEmpty")
+                    }
                 }
             }
         }

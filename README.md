@@ -109,6 +109,7 @@ Then, in DMS:
 | Effort | auto | `low`, `medium`, `high`, `xhigh`, `max` (`--effort`); also switchable in the chat toolbar, levels depend on the model |
 | Per-session model | on | opening a chat from the history switches to the model and effort it was last used with (read from its transcript). A chat run on *auto* comes back with the level the CLI actually used |
 | System Prompt | built-in | your own instructions for the agent |
+| Local shared memory (`MEMORY.md`) | on | appends `~/.local/state/dms-agent/MEMORY.md` (`0600`, up to 200 lines) to every provider's system prompt regardless of working directory; manage in chat with `/remember <fact>`, `/forget <query|#n>`, and `/memory`, or open the file from settings |
 | Pill Label | `Jarvis` | text next to the icon in the bar |
 | Chat Hotkey (niri) | none | any niri key combo, e.g. `Mod+Space`; overrides an existing bind on that key; empty removes it |
 | Message Text Size | `13px` | font size in the chat bubbles, 11–22; also `Ctrl` + wheel or `Ctrl` + `+` / `-` in the chat, `Ctrl+0` resets |

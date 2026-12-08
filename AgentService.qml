@@ -217,6 +217,23 @@ Singleton {
     readonly property string openaiBridgeScript: decodeURIComponent(String(Qt.resolvedUrl("bridges/openai_bridge.py")).replace(/^file:\/\//, ""))
     readonly property string ollamaBridgeScript: decodeURIComponent(String(Qt.resolvedUrl("bridges/ollama_bridge.py")).replace(/^file:\/\//, ""))
     readonly property string mcpClientScript: decodeURIComponent(String(Qt.resolvedUrl("mcp_client.py")).replace(/^file:\/\//, ""))
+    readonly property string memoryScript: decodeURIComponent(String(Qt.resolvedUrl("memory_store.py")).replace(/^file:\/\//, ""))
+    readonly property string memoryPath: agentStateDir + "/MEMORY.md"
+    property bool memoryEnabled: true
+    property string memoryContent: ""
+
+    FileView {
+        id: memoryFileView
+        path: root.memoryPath
+        watchChanges: true
+        onFileChanged: root.reloadMemory()
+    }
+
+    function reloadMemory() {
+        runQuietExit("python3 " + shellQuote(memoryScript) + " read", function(output) {
+            memoryContent = String(output || "").trim();
+        });
+    }
     property string bridgeScript: {
         var d = providerOrClaude;
         if (!d || !d.adapter) return "";
@@ -1542,7 +1559,7 @@ Singleton {
         // start after a crash".
         runQuietExit("rm -rf " + shellQuote(contextDir) + " " + shellQuote(voiceBusyMarker), null);
         // The registry's initial load comes from its FileView (onLoaded).
-        loadHistory(); refreshModels();
+        loadHistory(); refreshModels(); reloadMemory();
     }
 
     Component.onDestruction: {
@@ -1757,10 +1774,71 @@ Singleton {
         return null;
     }
 
+    // --- Local memory slash commands (/remember, /forget, /memory) ---
+    function _handleLocalMemoryCommand(rawText, fromVoice) {
+        var trimmed = String(rawText || "").trim();
+        var mRem = trimmed.match(/^\/remember(?:\s+([\s\S]+))?$/i);
+        if (mRem) {
+            addMessage("user", trimmed);
+            var fact = (mRem[1] || "").trim();
+            if (!fact) {
+                addMessage("assistant", tr("memory.rememberUsage"));
+                return true;
+            }
+            runQuietExit("python3 " + shellQuote(memoryScript) + " remember " + shellQuote(fact), function(output) {
+                var res = {};
+                try { res = JSON.parse(String(output).trim()); } catch (e) {}
+                reloadMemory();
+                var reply = res.duplicate
+                    ? tr("memory.duplicate", { fact: res.fact || fact })
+                    : tr("memory.remembered", { fact: res.fact || fact });
+                var msg = addMessage("assistant", reply);
+                if (shouldAutoSpeak(!!fromVoice)) _enqueueTtsRaw(reply, msg.timestamp);
+            });
+            return true;
+        }
+        var mFgt = trimmed.match(/^\/forget(?:\s+([\s\S]+))?$/i);
+        if (mFgt) {
+            addMessage("user", trimmed);
+            var q = (mFgt[1] || "").trim();
+            if (!q) {
+                addMessage("assistant", tr("memory.forgetUsage"));
+                return true;
+            }
+            runQuietExit("python3 " + shellQuote(memoryScript) + " forget " + shellQuote(q), function(output) {
+                var res = {};
+                try { res = JSON.parse(String(output).trim()); } catch (e) {}
+                reloadMemory();
+                var removed = Array.isArray(res.removed) ? res.removed : [];
+                var reply = removed.length > 0
+                    ? tr("memory.forgot", { n: removed.length, items: removed.join("\n") })
+                    : tr("memory.notFound", { query: q });
+                var msg = addMessage("assistant", reply);
+                if (shouldAutoSpeak(!!fromVoice)) _enqueueTtsRaw(reply, msg.timestamp);
+            });
+            return true;
+        }
+        if (/^\/memory$/i.test(trimmed)) {
+            addMessage("user", trimmed);
+            runQuietExit("python3 " + shellQuote(memoryScript) + " status", function(output) {
+                var st = {};
+                try { st = JSON.parse(String(output).trim()); } catch (e) {}
+                var content = String(st.content || "").trim();
+                var reply = content
+                    ? tr("memory.header", { lines: st.lines || 0, path: st.path || memoryPath }) + "\n\n" + content
+                    : tr("memory.empty");
+                addMessage("assistant", reply);
+            });
+            return true;
+        }
+        return false;
+    }
+
     // --- Send message ---
     function sendMessage(text, fromVoice) {
         if (busy || !text.trim()) return;
         if (ttsSpeaking) stopTts(true);
+        if (_handleLocalMemoryCommand(text, fromVoice)) return;
         _currentTurnVoice = !!fromVoice;
         _ttsManuallyStopped = false;
         _ttsPendingStream = shouldAutoSpeak(_currentTurnVoice);
@@ -2123,6 +2201,15 @@ Singleton {
         var prompt_ = confirm ? systemPrompt.replace(_noConfirmSentence, "") : systemPrompt;
         if (customWorkDir !== "")
             prompt_ = prompt_.replace(_stateDirSentence, "Your working directory is " + customWorkDir + ", a directory the user chose: relative paths refer to it. ");
+        if (memoryEnabled) {
+            var memHint = "\n\n[Personal local memory (" + memoryPath + ") — shared across providers and folders; project-local rules still take precedence. "
+                + "When the user explicitly asks to remember or forget a personal fact, you may run: python3 "
+                + shellQuote(memoryScript) + " remember|forget <text>]";
+            if (memoryContent.trim() !== "")
+                prompt_ = prompt_ + memHint + "\n" + memoryContent.trim();
+            else
+                prompt_ = prompt_ + memHint;
+        }
         if (_currentTurnVoice)
             prompt_ = prompt_ + "\n\n" + tr("prompt.voiceBrief");
         var cmd = cdWorkDir + providerOrClaude.buildCommand({
