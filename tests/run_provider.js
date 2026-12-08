@@ -41,6 +41,24 @@ if (fn === "kimi_caps") {
     out = PROVIDERS.agy ? PROVIDERS.agy.buildCommand(Object.assign({
         q: (s) => "'" + String(s).replace(/'/g, "'\\''") + "'",
     }, arg)) : null;
+} else if (fn === "ollama_caps") {
+    const p = PROVIDERS.ollama;
+    out = p ? {
+        id: p.id,
+        title: p.title,
+        adapter: p.adapter || null,
+        bridge: !!p.bridge,
+        liveSignIn: !!p.liveSignIn,
+        caps: p.caps,
+        canUseTool: p.canUseTool,
+        aliasModels: p.aliasModels,
+        requiresKey: !!p.requiresKey,
+        stdinUserFormat: p.stdinUserFormat ? p.stdinUserFormat("hi") : null,
+    } : null;
+} else if (fn === "ollama_buildCommand") {
+    out = PROVIDERS.ollama ? PROVIDERS.ollama.buildCommand(Object.assign({
+        q: (s) => "'" + String(s).replace(/'/g, "'\\''") + "'",
+    }, arg)) : null;
 } else if (fn === "kimi_parseLine") {
     out = PROVIDERS.kimi.parseLine(arg);
 } else if (fn === "qoder_buildCommand") {

@@ -34,7 +34,7 @@ elif "--provider" in argv:
     del argv[i:i + 2]
 # The known providers. An unknown one is rejected: answering with the claude
 # catalog would be a wrong answer with a confident face.
-KNOWN_PROVIDERS = ("claude", "cvc", "qoder", "kimi", "agy")
+KNOWN_PROVIDERS = ("claude", "cvc", "qoder", "kimi", "agy", "ollama")
 # Registered providers (providers.json): their catalog source is their adapter.
 import registry as _prov_registry  # noqa: E402
 
@@ -492,6 +492,57 @@ def ask_agy():
         ])
 
 
+def ask_ollama():
+    import mcp_client
+    base = mcp_client.normalize_ollama_url()
+    opener = mcp_client.build_http_opener(base)
+    req = urllib.request.Request(base + "/api/tags", method="GET")
+    with opener.open(req, timeout=5) as resp:
+        return json.load(resp)
+
+
+def map_ollama_models(payload):
+    """Ollama GET /api/tags -> the plugin's model list."""
+    if not isinstance(payload, dict):
+        return []
+    rows = payload.get("models")
+    if not isinstance(rows, list):
+        return []
+    out = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        mid = row.get("name") or row.get("model")
+        if not mid or mid in seen or not claude_model_id(mid):
+            continue
+        caps = row.get("capabilities")
+        details = row.get("details") if isinstance(row.get("details"), dict) else {}
+        family = str(details.get("family") or "").lower()
+        if isinstance(caps, list):
+            if "embedding" in caps and "completion" not in caps:
+                continue
+        elif "embed" in family or "bert" in family or "embed" in str(mid).lower():
+            continue
+        seen.add(mid)
+        param = str(details.get("parameter_size") or "").strip()
+        quant = str(details.get("quantization_level") or "").strip()
+        desc = " · ".join(p for p in (param, quant) if p)
+        if isinstance(caps, list):
+            supports_think = "thinking" in caps
+        else:
+            low_id = str(mid).lower()
+            supports_think = any(tag in low_id or tag in family for tag in ("qwen3", "deepseek-r1", "qwq", "r1"))
+        out.append({
+            "id": mid,
+            "label": mid,
+            "resolved": mid,
+            "desc": desc,
+            "efforts": ["low", "high"] if supports_think else [],
+        })
+    return out
+
+
 def map_acp_models(result):
     """An ACP session/new result -> the plugin's model list.
 
@@ -551,6 +602,8 @@ def fetch_models_for(provider):
         return map_kimi_models(ask_kimi())
     if provider == "agy":
         return map_agy_models(ask_agy())
+    if provider == "ollama":
+        return map_ollama_models(ask_ollama())
     adapter = _registered_adapters.get(provider)
     if provider not in KNOWN_PROVIDERS and adapter is None:
         raise RuntimeError("unknown provider %r" % provider)

@@ -294,6 +294,43 @@ PROVIDERS.agy = {
     requiresKey: false
 };
 
+// Local Ollama models spoken directly over /api/chat via bridges/ollama_bridge.py
+// (with built-in desktop tools and stdio MCP servers from mcp.json). Needs no API
+// key; liveSignIn checks that the local ollama daemon is reachable.
+PROVIDERS.ollama = {
+    id: "ollama",
+    title: "Ollama (Local)",
+    adapter: "ollama",
+    bridge: true,
+    liveSignIn: true,
+    caps: {
+        askFirst: true,
+        cost: false,
+        stdinEnabled: true,
+        cancelViaStdin: true,
+        perSessionRestore: true,
+        registryHistory: true
+    },
+
+    buildCommand: function (opts) {
+        var bridge = opts.bridgeScript || "";
+        if (!bridge) return "exit 3";
+        return "exec python3 " + opts.q(bridge)
+            + (opts.confirm ? " --confirm" : "")
+            + " 2>/dev/null";
+    },
+
+    stdinUserFormat: function (text) {
+        return { type: "user", message: { role: "user",
+                 content: [{ type: "text", text: String(text) }] } };
+    },
+
+    parseLine: PROVIDERS.claude.parseLine,
+    canUseTool: false,
+    aliasModels: false,
+    requiresKey: false
+};
+
 // Text of a "result" event for the chat bubble. A run that ends without an
 // answer carries its reason in `errors[]` (claude does this for an unresumed
 // session: "No conversation found with session ID: …"), and printing nothing

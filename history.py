@@ -25,7 +25,7 @@ action = argv[0] if argv else "list"
 # The known providers. An unknown one is rejected: silently answering with the
 # claude catalog (models.py) or with an empty history (here) would make the
 # same wrong input give two different answers.
-KNOWN_PROVIDERS = ("claude", "cvc", "qoder", "kimi", "agy")
+KNOWN_PROVIDERS = ("claude", "cvc", "qoder", "kimi", "agy", "ollama")
 # Transcripts of the stock claude CLI (also run against the CVC gateway).
 TRANSCRIPT_PROVIDERS = ("claude", "cvc")
 # Providers registered in providers.json (acp/codex/claude-cli/openai). Their
@@ -50,6 +50,7 @@ if provider not in KNOWN_PROVIDERS and provider not in REGISTRY_PROVIDERS:
 REGISTRY_ENTRY = REGISTRY_ENTRIES.get(provider, {})
 REGISTRY_BACKED = provider not in TRANSCRIPT_PROVIDERS
 OPENAI_BACKED = REGISTRY_ENTRY.get("adapter") == "openai"
+OLLAMA_BACKED = provider == "ollama"
 CLAUDE_CLI_BACKED = REGISTRY_ENTRY.get("adapter") == "claude-cli"
 # "list --all-dirs": every directory with a registered Jarvis session, not
 # just the current one. Each row carries its workDir (compound identity —
@@ -190,6 +191,24 @@ def openai_session(sid):
             data = json.load(fh)
         if (not isinstance(data, dict) or data.get("version") != 1 or data.get("id") != sid
                 or data.get("provider") != provider or not isinstance(data.get("workDir"), str)
+                or not isinstance(data.get("messages"), list)):
+            return "", None
+        return path, data
+    except (ValueError, OSError, TypeError):
+        return "", None
+
+
+def ollama_session(sid):
+    try:
+        parsed = uuid.UUID(sid)
+        if parsed.version != 4 or str(parsed) != sid:
+            return "", None
+        state = os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state")
+        path = os.path.join(state, "dms-agent", "ollama-sessions", sid + ".json")
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        if (not isinstance(data, dict) or data.get("version") != 1 or data.get("id") != sid
+                or data.get("provider") != "ollama" or not isinstance(data.get("workDir"), str)
                 or not isinstance(data.get("messages"), list)):
             return "", None
         return path, data
@@ -477,18 +496,19 @@ elif action == "delete":
                 # Unreadable/undeletable transcript: report a failure below,
                 # never die with a traceback (the panel parses JSON only).
                 ok = False
-        elif OPENAI_BACKED:
-            # The text transcript of a gateway session is this plugin's own
-            # store, not an external CLI's: it can go from any directory (the
-            # row shows its path for confirmation). Removing only the registry
-            # entry would not hide it — the gateway listing scans the files.
-            path, data = openai_session(sid)
+        elif OPENAI_BACKED or OLLAMA_BACKED:
+            # The text transcript of a gateway/local-ollama session is this
+            # plugin's own store, not an external CLI's: it can go from any
+            # directory. Removing only the registry entry would not hide it.
+            path, data = ollama_session(sid) if OLLAMA_BACKED else openai_session(sid)
             if data:
                 try:
                     os.remove(path)
                     ok = True
                 except OSError:
                     pass
+            elif OLLAMA_BACKED and registry_entry(provider, sid):
+                ok = True
         else:
             # Registry-backed providers: the transcript is only touched for a
             # session the registry knows — those are the ones this chat started.
@@ -573,11 +593,13 @@ elif action == "rename":
 
 elif action == "delete-all":
     removed = []
-    if OPENAI_BACKED:
+    if OPENAI_BACKED or OLLAMA_BACKED:
         root = os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state")
-        for path in glob.glob(os.path.join(root, "dms-agent", "openai-sessions", "*.json")):
+        folder = "ollama-sessions" if OLLAMA_BACKED else "openai-sessions"
+        loader = ollama_session if OLLAMA_BACKED else openai_session
+        for path in glob.glob(os.path.join(root, "dms-agent", folder, "*.json")):
             sid = os.path.basename(path)[:-5]
-            checked, data = openai_session(sid)
+            checked, data = loader(sid)
             if data and data["workDir"] == os.getcwd():
                 try:
                     os.remove(checked)
@@ -585,6 +607,12 @@ elif action == "delete-all":
                     removed.append(sid)
                 except OSError:
                     pass
+        if OLLAMA_BACKED:
+            here = os.getcwd()
+            for e in sessions_registry.list(provider):
+                if e["workDir"] == here and not os.path.isfile(
+                        os.path.join(root, "dms-agent", "ollama-sessions", e["id"] + ".json")):
+                    sessions_registry.remove(provider, e["id"])
     elif provider in TRANSCRIPT_PROVIDERS:
         for f in glob.glob(base + "*.jsonl"):
             if is_agent_session(f):
@@ -652,19 +680,25 @@ elif action == "restore":
     requested_dir = argv[2] if len(argv) > 2 else ""
     shared = TRANSCRIPT_PROVIDERS if provider in TRANSCRIPT_PROVIDERS else (provider,)
     if requested_dir and requested_dir != origin_dir:
-        _, openai_data = openai_session(sid) if OPENAI_BACKED else ("", None)
-        known = openai_data and openai_data["workDir"] == requested_dir
+        _, local_data = (ollama_session(sid) if OLLAMA_BACKED
+                         else (openai_session(sid) if OPENAI_BACKED else ("", None)))
+        known = local_data and local_data["workDir"] == requested_dir
         if not known and not any(e["workDir"] == requested_dir and e["id"] == sid
                                  for source in shared for e in sessions_registry.list(source)):
             print(json.dumps({"messages": [], "model": "", "effort": "", "originDir": requested_dir}))
             sys.exit(1)
         origin_dir = requested_dir
-    if OPENAI_BACKED:
-        _, data = openai_session(sid)
+    if OPENAI_BACKED or OLLAMA_BACKED:
+        _, data = ollama_session(sid) if OLLAMA_BACKED else openai_session(sid)
         if data and (not requested_dir or data["workDir"] == requested_dir):
             messages = [m for m in data["messages"] if isinstance(m, dict)
                         and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
-            print(json.dumps({"messages": messages, "model": "", "effort": "", "originDir": data["workDir"]}))
+            print(json.dumps({
+                "messages": messages,
+                "model": str(data.get("model") or "") if OLLAMA_BACKED else "",
+                "effort": str(data.get("effort") or "") if OLLAMA_BACKED else "",
+                "originDir": data["workDir"],
+            }))
         else:
             print(json.dumps({"messages": [], "model": "", "effort": "", "originDir": origin_dir}))
         sys.exit(0)

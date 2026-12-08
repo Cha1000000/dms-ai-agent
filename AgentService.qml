@@ -215,11 +215,14 @@ Singleton {
     readonly property string acpBridgeScript: decodeURIComponent(String(Qt.resolvedUrl("bridges/acp_bridge.py")).replace(/^file:\/\//, ""))
     readonly property string codexBridgeScript: decodeURIComponent(String(Qt.resolvedUrl("bridges/codex_bridge.py")).replace(/^file:\/\//, ""))
     readonly property string openaiBridgeScript: decodeURIComponent(String(Qt.resolvedUrl("bridges/openai_bridge.py")).replace(/^file:\/\//, ""))
+    readonly property string ollamaBridgeScript: decodeURIComponent(String(Qt.resolvedUrl("bridges/ollama_bridge.py")).replace(/^file:\/\//, ""))
+    readonly property string mcpClientScript: decodeURIComponent(String(Qt.resolvedUrl("mcp_client.py")).replace(/^file:\/\//, ""))
     property string bridgeScript: {
         var d = providerOrClaude;
         if (!d || !d.adapter) return "";
         if (d.adapter === "acp") return acpBridgeScript;
         if (d.adapter === "codex") return codexBridgeScript;
+        if (d.adapter === "ollama") return ollamaBridgeScript;
         if (d.adapter === "openai") {
             // The gateway bridge takes the base URL as its argument; without
             // one there is nothing to talk to.
@@ -1453,6 +1456,10 @@ Singleton {
         }
         function toggleWake(): string {
             return root.toggleWake();
+        }
+        function freeVram(): string {
+            root.runQuietExit("python3 " + root.shellQuote(root.mcpClientScript) + " free-vram", null);
+            return "freeing";
         }
     }
 

@@ -38,7 +38,7 @@ original has not changed since April 2026, and nothing is merged from it automat
 | Chat position | always bottom-centre | left edge, centre or right edge, remembered per monitor |
 | Look | grey border | neon gradient rim, custom icon and label |
 | Sessions | mixed with your other Claude Code sessions in `$HOME` | kept in their own project dir |
-| Agent | Claude Code only | Claude Code, CheapVibeCode, Qoder or Kimi Code, plus any ACP agent, Codex, a Claude-compatible CLI or an OpenAI-compatible gateway you add yourself |
+| Agent | Claude Code only | Claude Code, CheapVibeCode, Qoder, Kimi Code, Antigravity or local Ollama (with tools & stdio MCP), plus any ACP agent, Codex, a Claude-compatible CLI or an OpenAI-compatible gateway you add yourself |
 | Staying current | press Update when you remember to | optional notification when a newer version exists |
 
 <p align="center">
@@ -150,6 +150,8 @@ The model list, effort levels and history all follow the provider you picked.
 | **CheapVibeCode** | API key, entered once in the plugin settings | the stock Claude Code CLI pointed at their gateway; their own model catalog; Ask first is off — the handshake stalls on that gateway |
 | **Qoder** | the `qodercli` login | always runs unattended (their CLI has no permission handshake in print mode); models from `--list-models` |
 | **Kimi Code** | the `kimi` login (`~/.kimi-code`) | always runs unattended; models and effort levels from `~/.kimi-code/config.toml` (read-only — the CLI owns that file) |
+| **Antigravity (`agy`)** | Google login via `agy` CLI | ACP bridge (`bridges/acp_bridge.py`) with isolated `--gemini-dir`; supports Ask first |
+| **Ollama (Local)** | none (checks local `ollama` daemon) | native `/api/chat` agentic bridge (`bridges/ollama_bridge.py`) with built-in tools (`bash`, `read_file`, `write_file`, `list_dir`), stdio MCP servers from `~/.local/state/dms-agent/mcp.json` (`0600`), Ask first (`Allow / Deny`), `Effort` chip (`Auto`/`Low` = fast `think: false`, `High` = `think: true`), local session restore, and one-click **Free VRAM** (`dms ipc call dmsAgent freeVram`) |
 
 The settings show whether the selected provider is signed in, with the command to run when it is
 not; the chat refuses to start on the same condition and says the same thing. A provider that was

@@ -135,6 +135,17 @@ def is_signed_in(provider):
         if os.environ.get("GEMINI_API_KEY"):
             return True
         return False
+    if provider == "ollama":
+        import mcp_client
+        base = mcp_client.normalize_ollama_url()
+        opener = mcp_client.build_http_opener(base)
+        try:
+            req = urllib.request.Request(base + "/api/tags", method="GET")
+            with opener.open(req, timeout=2) as resp:
+                data = json.load(resp)
+            return isinstance(data, dict) and isinstance(data.get("models"), list)
+        except Exception:
+            return False
     if provider == "claude":
         import subprocess
         try:

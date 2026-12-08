@@ -1415,7 +1415,7 @@ Item {
                     editing = false;
                     if (save && renameInput.text.trim() !== modelData.title) AgentService.renameSession(modelData.id, renameInput.text);
                 }
-                width: historyList.width; height: chatRoot.rowHeight + Theme.spacingXS; radius: Theme.cornerRadius - Theme.spacingXS
+                width: historyList.width; height: chatRoot.rowHeight + Theme.spacingXS; radius: Theme.cornerRadius - Theme.spacingXS; clip: true
                 color: hArea.containsMouse || editing ? Theme.withAlpha(AgentTheme.hoverTint, 0.3) : "transparent"
                 // Registry-backed providers list sessions from every directory
                 // (--all-dirs): a row from another one is marked, and its
@@ -1427,13 +1427,23 @@ Item {
                     RowLayout {
                         visible: !historyRow.editing
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         spacing: Theme.spacingXS
                         DankIcon {
                             visible: historyRow.otherDir
                             name: "folder_open"; size: chatRoot.iconTiny
                             color: AgentTheme.surfaceVariantText
                         }
-                        StyledText { text: modelData.title || "Chat"; font.pixelSize: Theme.fontSizeSmall; color: AgentTheme.surfaceText; elide: Text.ElideRight; Layout.fillWidth: true }
+                        StyledText {
+                            text: String(modelData.title || "Chat").replace(/\s+/g, " ").trim()
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: AgentTheme.surfaceText
+                            elide: Text.ElideRight
+                            wrapMode: Text.NoWrap
+                            maximumLineCount: 1
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                        }
                     }
                     DankTextField {
                         id: renameInput

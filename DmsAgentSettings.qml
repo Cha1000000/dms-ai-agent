@@ -427,7 +427,13 @@ PluginSettings {
     readonly property string ttsScript: decodeURIComponent(String(Qt.resolvedUrl("tts.py")).replace(/^file:\/\//, ""))
     readonly property string wakeScript: decodeURIComponent(String(Qt.resolvedUrl("wake.py")).replace(/^file:\/\//, ""))
     readonly property string wakeChimeAsset: decodeURIComponent(String(Qt.resolvedUrl("assets/chime.wav")).replace(/^file:\/\//, ""))
+    readonly property string mcpClientScript: decodeURIComponent(String(Qt.resolvedUrl("mcp_client.py")).replace(/^file:\/\//, ""))
+    readonly property string mcpConfigPath: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/dms-agent/mcp.json"
     property var wakeStatusInfo: null
+    property bool vramFreeBusy: false
+    property string vramFreeStatus: ""
+    property var mcpServersList: []
+    property string mcpLoadError: ""
 
     // Local Piper models discovered via `tts.py voices`.
     property var piperVoiceIds: ["ru_RU-ruslan-medium", "ru_RU-dmitri-medium", "ru_RU-denis-medium"]
@@ -551,6 +557,82 @@ PluginSettings {
         wakeStatusProc.venvVal = String(root.loadValue("speechVenv", "") || "").trim();
         wakeStatusProc.running = false;
         wakeStatusProc.running = true;
+    }
+
+    Process {
+        id: freeVramProc
+        command: ["python3", root.mcpClientScript, "free-vram"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.vramFreeBusy = false;
+                try {
+                    const res = JSON.parse(String(text).trim());
+                    const stopped = Array.isArray(res.stopped_models) ? res.stopped_models : [];
+                    if (!res.ok) {
+                        root.vramFreeStatus = I18n.t(root.uiLanguage, "settings.ollama.vram.failed");
+                    } else if (stopped.length > 0) {
+                        root.vramFreeStatus = I18n.t(root.uiLanguage, "settings.ollama.vram.done", { models: stopped.join(", ") });
+                    } else {
+                        root.vramFreeStatus = I18n.t(root.uiLanguage, "settings.ollama.vram.none");
+                    }
+                } catch (e) {
+                    root.vramFreeStatus = I18n.t(root.uiLanguage, "settings.ollama.vram.failed");
+                }
+            }
+        }
+        stderr: StdioCollector {}
+        onExited: root.vramFreeBusy = false
+    }
+
+    function runFreeVram() {
+        if (vramFreeBusy) return;
+        vramFreeBusy = true;
+        vramFreeStatus = I18n.t(root.uiLanguage, "settings.ollama.vram.busy");
+        freeVramProc.running = true;
+    }
+
+    FileView {
+        path: root.mcpConfigPath
+        watchChanges: true
+        onFileChanged: root.reloadMcpServers()
+    }
+
+    Process {
+        id: mcpListProc
+        command: ["python3", root.mcpClientScript, "list"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    const res = JSON.parse(String(text).trim());
+                    root.mcpServersList = Array.isArray(res.servers) ? res.servers : [];
+                    root.mcpLoadError = res.error ? String(res.error) : "";
+                } catch (e) {
+                    root.mcpServersList = [];
+                    root.mcpLoadError = String(e);
+                }
+            }
+        }
+    }
+
+    Process {
+        id: mcpToggleProc
+        property string targetId: ""
+        property bool targetEnabled: true
+        command: ["python3", root.mcpClientScript, "toggle", targetId, targetEnabled ? "1" : "0"]
+        onExited: root.reloadMcpServers()
+    }
+
+    function reloadMcpServers() {
+        if (mcpListProc.running) return;
+        mcpListProc.running = true;
+    }
+
+    function toggleMcpServer(serverId, enabled) {
+        if (mcpToggleProc.running) return;
+        mcpToggleProc.targetId = String(serverId);
+        mcpToggleProc.targetEnabled = !!enabled;
+        mcpToggleProc.running = true;
     }
 
     function _shq(s) {
@@ -1533,6 +1615,28 @@ PluginSettings {
                     visible: providerSelect.value === "cvc"
                 }
 
+                // Local Ollama VRAM management: unloads active Ollama models and
+                // idle Whisper so GPU memory can be reclaimed in one click.
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingM
+                    visible: providerSelect.value === "ollama"
+
+                    DankButton {
+                        text: I18n.t(root.uiLanguage, root.vramFreeBusy ? "settings.ollama.vram.busy" : "settings.ollama.vram.btn")
+                        enabled: !root.vramFreeBusy
+                        onClicked: root.runFreeVram()
+                    }
+                    StyledText {
+                        visible: root.vramFreeStatus !== ""
+                        text: root.vramFreeStatus
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceVariantText
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+
                 StyledText {
                     text: I18n.t(root.uiLanguage, "settings.section.model")
                     font.pixelSize: Theme.fontSizeMedium
@@ -2144,6 +2248,129 @@ PluginSettings {
                         description: I18n.t(root.uiLanguage, "settings.wakeHotkey.desc")
                         placeholder: I18n.t(root.uiLanguage, "settings.wakeHotkey.placeholder")
                         defaultValue: ""
+                    }
+                }
+            }
+        }
+
+        StyledRect {
+            width: parent.width
+            height: mcpCol.implicitHeight + Theme.spacingL * 2
+            radius: Theme.cornerRadius
+            color: Theme.surfaceContainerHigh
+
+            Column {
+                id: mcpCol
+                x: Theme.spacingL
+                y: Theme.spacingL
+                width: parent.width - Theme.spacingL * 2
+                spacing: Theme.spacingM
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingM
+
+                    StyledText {
+                        text: I18n.t(root.uiLanguage, "settings.section.mcp")
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Bold
+                        color: Theme.surfaceText
+                        Layout.fillWidth: true
+                    }
+
+                    DankButton {
+                        text: I18n.t(root.uiLanguage, "settings.mcp.reload")
+                        onClicked: root.reloadMcpServers()
+                    }
+                }
+
+                StyledText {
+                    width: parent.width
+                    text: I18n.t(root.uiLanguage, "settings.mcp.desc")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                    wrapMode: Text.WordWrap
+                }
+
+                StyledText {
+                    visible: root.mcpLoadError !== ""
+                    width: parent.width
+                    text: I18n.t(root.uiLanguage, "settings.mcp.error") + " " + root.mcpLoadError
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.error
+                    wrapMode: Text.WordWrap
+                }
+
+                StyledText {
+                    visible: root.mcpLoadError === "" && root.mcpServersList.length === 0
+                    width: parent.width
+                    text: I18n.t(root.uiLanguage, "settings.mcp.empty")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                    wrapMode: Text.WordWrap
+                }
+
+                Repeater {
+                    model: root.mcpServersList
+                    delegate: StyledRect {
+                        required property var modelData
+                        width: mcpCol.width
+                        height: mcpRow.implicitHeight + Theme.spacingS * 2
+                        radius: Theme.cornerRadius - Theme.spacingXXS
+                        color: Theme.surfaceContainerHighest
+
+                        RowLayout {
+                            id: mcpRow
+                            anchors.fill: parent
+                            anchors.margins: Theme.spacingS
+                            spacing: Theme.spacingM
+
+                            Column {
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: 2
+
+                                Row {
+                                    spacing: Theme.spacingS
+                                    StyledText {
+                                        text: modelData.id || ""
+                                        font.pixelSize: Theme.fontSizeSmall
+                                        font.weight: Font.DemiBold
+                                        color: Theme.surfaceText
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    StyledRect {
+                                        visible: !!modelData.has_env
+                                        width: envLbl.implicitWidth + Theme.spacingS
+                                        height: envLbl.implicitHeight + 2
+                                        radius: height / 2
+                                        color: Theme.surfaceVariant
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        StyledText {
+                                            id: envLbl
+                                            anchors.centerIn: parent
+                                            text: I18n.t(root.uiLanguage, "settings.mcp.envBadge")
+                                            font.pixelSize: Theme.fontSizeSmall - 2
+                                            color: Theme.surfaceVariantText
+                                        }
+                                    }
+                                }
+
+                                StyledText {
+                                    width: parent.width
+                                    text: (modelData.command || "") + (Array.isArray(modelData.args) && modelData.args.length > 0 ? " " + modelData.args.join(" ") : "")
+                                    font.pixelSize: Theme.fontSizeSmall - 1
+                                    color: Theme.surfaceVariantText
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            DToggle {
+                                checked: !!modelData.enabled
+                                Layout.alignment: Qt.AlignVCenter
+                                onToggled: isChecked => root.toggleMcpServer(modelData.id, isChecked)
+                            }
+                        }
                     }
                 }
             }
