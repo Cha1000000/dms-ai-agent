@@ -123,7 +123,7 @@ class MockOllamaHandler(http.server.BaseHTTPRequestHandler):
                                     "arguments": {
                                         "server": "vault_a",
                                         "tool": "ping_vault",
-                                        "arguments": {"topic": "KidGuard"},
+                                        "arguments": {"topic": "DemoApp"},
                                     },
                                 },
                             }
@@ -516,7 +516,7 @@ def test_multi_mcp_uses_compact_meta_tools_and_empty_reply_errors(ollama_srv, tm
     b = BridgeProc(base, tmp_path, extra_env={"DMS_AGENT_MCP_CONFIG": str(mcp_cfg)})
     try:
         b.send({"type": "config", "model": "qwen3:8b"})
-        b.send(user_msg("Найди KidGuard"))
+        b.send(user_msg("Найди DemoApp"))
         res = None
         while True:
             ev = b.reader.read_event(timeout=10)
@@ -525,7 +525,7 @@ def test_multi_mcp_uses_compact_meta_tools_and_empty_reply_errors(ollama_srv, tm
                 res = ev
                 break
         assert res["is_error"] is False
-        assert "META_OK:KidGuard" in res["result"]
+        assert "META_OK:DemoApp" in res["result"]
         # Only 7 compact tools (5 built-in + 2 meta-tools) must be sent to Ollama!
         sent_tools = [t["function"]["name"] for t in MockOllamaHandler.seen_requests[0]["tools"]]
         assert len(sent_tools) == 7

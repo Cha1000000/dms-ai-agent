@@ -82,7 +82,7 @@ def test_telegram_bot_filters_unauthorized_users_and_replies_to_allowed(mock_tg_
             "update_id": 101,
             "message": {
                 "message_id": 2,
-                "from": {"id": 12345, "first_name": "Volodya"},
+                "from": {"id": 12345, "first_name": "Alex"},
                 "chat": {"id": 12345, "type": "private"},
                 "text": "Сколько сейчас времени?",
             },

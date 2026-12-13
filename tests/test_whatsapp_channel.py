@@ -45,7 +45,7 @@ def test_whatsapp_adapter_ignores_self_chat_and_replies_only_in_dedicated_group(
             chat_title="Вы",
             message_id="w_self",
             sender_id="79990001122@s.whatsapp.net",
-            sender_name="Володя",
+            sender_name="Алексей",
             text="Купить молоко",
             is_outgoing=True,
             is_group=False,
@@ -67,8 +67,8 @@ def test_whatsapp_adapter_ignores_self_chat_and_replies_only_in_dedicated_group(
             chat_title="Джарвис",
             message_id="w_j1",
             sender_id="79990001122@s.whatsapp.net",
-            sender_name="Володя",
-            text="Что нового в KidGuard?",
+            sender_name="Алексей",
+            text="Что нового в DemoApp?",
             is_outgoing=True,
             is_group=True,
         )
@@ -78,15 +78,15 @@ def test_whatsapp_adapter_ignores_self_chat_and_replies_only_in_dedicated_group(
             chat_title="Джарвис",
             message_id="w_j2",
             sender_id="79990001122@s.whatsapp.net",
-            sender_name="Володя",
-            text="WA reply: Что нового в KidGuard?",
+            sender_name="Алексей",
+            text="WA reply: Что нового в DemoApp?",
             is_outgoing=True,
             is_group=True,
         )
 
         assert len(handled) == 1
         assert handled[0].chat_id == "120363000001@g.us"
-        assert sent == [("120363000001@g.us", "WA reply: Что нового в KidGuard?")]
+        assert sent == [("120363000001@g.us", "WA reply: Что нового в DemoApp?")]
 
         mom_unread = store.list_unread_chats(platform="whatsapp")
         assert any(c["title"] == "Мама" for c in mom_unread)

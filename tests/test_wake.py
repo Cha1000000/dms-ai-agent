@@ -61,7 +61,7 @@ class TestPhraseMatching:
 
     def test_match_rejects_normal_speech_and_bare_jarvis(self):
         phrases = wake.parse_phrases(wake.DEFAULT_PHRASES)
-        assert wake.match_wake_phrase("привет володя все готово", phrases) is None
+        assert wake.match_wake_phrase("привет алексей все готово", phrases) is None
         assert wake.match_wake_phrase("эй посмотри какая погода", phrases) is None
         assert wake.match_wake_phrase("слышишь музыка играет громко", phrases) is None
         assert wake.match_wake_phrase("я тут доделываю джарвис сегодня", phrases) is None

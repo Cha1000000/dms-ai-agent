@@ -168,9 +168,9 @@ def test_mcp_hub_discovers_and_calls_stdio_tools_and_skips_disabled(tmp_path, mo
         assert "mcp__obsidian-vault__fail_tool" in names
         assert not any("disabled-srv" in n for n in names)
 
-        out, is_err = hub.call_tool("mcp__obsidian-vault__search_notes", {"query": "KidGuard"})
+        out, is_err = hub.call_tool("mcp__obsidian-vault__search_notes", {"query": "DemoApp"})
         assert is_err is False
-        assert "Found note for KidGuard (auth=True)" in out
+        assert "Found note for DemoApp (auth=True)" in out
 
         err_out, is_err2 = hub.call_tool("mcp__obsidian-vault__fail_tool", {})
         assert is_err2 is True

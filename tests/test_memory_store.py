@@ -33,21 +33,21 @@ def test_empty_memory_returns_empty_prompt_and_status(isolated_memory):
 def test_remember_creates_0600_file_deduplicates_and_preserves_order(isolated_memory):
     import memory_store
 
-    r1 = memory_store.remember("Obsidian Vault находится в /home/racer/work/Obsidian/Vault")
+    r1 = memory_store.remember("Obsidian Vault находится в /home/user/work/Obsidian/Vault")
     assert r1["added"] is True
     assert stat.S_IMODE(os.stat(isolated_memory).st_mode) == 0o600
 
     # Duplicate (different case/extra spaces) must not create a second bullet.
-    r_dup = memory_store.remember("  obsidian vault   находится в /home/racer/work/Obsidian/Vault  ")
+    r_dup = memory_store.remember("  obsidian vault   находится в /home/user/work/Obsidian/Vault  ")
     assert r_dup["added"] is False
     assert r_dup["duplicate"] is True
 
-    r2 = memory_store.remember("Основной телефон для тестов KidGuard — Tecno")
+    r2 = memory_store.remember("Основной телефон для тестов DemoApp — Pixel")
     assert r2["added"] is True
 
     prompt = memory_store.load_for_prompt()
     assert "Obsidian Vault" in prompt
-    assert "Tecno" in prompt
+    assert "Pixel" in prompt
     st = memory_store.status()
     assert len(st["entries"]) == 2
 

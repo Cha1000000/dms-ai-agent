@@ -85,7 +85,7 @@ class TestCleanForSpeech:
         # Streaming chunks can split across **bold**, *italic*, paths or #tags;
         # Piper/espeak-ng reads raw symbols aloud as "звёздочка", "слеш", "решётка".
         chunk = (
-            "Сначала **сделай шаг 1 в файле /home/racer/work/tts.py "
+            "Сначала **сделай шаг 1 в файле /home/user/work/tts.py "
             "(#42, режим Allow / Deny) и проверь `unclosed_code *тест* [x] {ok} | pipe."
         )
         res = tts.clean_for_speech(chunk, lang="ru")

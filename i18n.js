@@ -715,7 +715,7 @@ var STRINGS = {
         "settings.ttsSpeed.desc": "100% — нормальная скорость (75–150% работает для Silero v5, Edge и Piper).",
         "settings.ttsTest.btn": "Проверить голос",
         "settings.ttsTest.stop": "Остановить",
-        "settings.ttsTest.phrase": "Привет, Володя! Всё готово: сборка прошла успешно, тесты зелёные. Какая задача следующая?",
+        "settings.ttsTest.phrase": "Привет! Всё готово: сборка прошла успешно, тесты зелёные. Какая задача следующая?",
         "settings.ttsTest.playing": "Проигрывается через tts.py…",
         "settings.speechVenv.label": "Speech venv",
         "settings.speechVenv.desc": "Изолированный Python venv с Silero/torch, piper-tts, edge-tts и vosk (создаётся через install.sh).",
