@@ -1603,6 +1603,101 @@ PluginSettings {
             color: Theme.surfaceText
         }
 
+        // Collapsible User Guide right below DMS's "Plugin Information" header
+        StyledRect {
+            id: userGuideCard
+            width: parent.width
+            height: guideCol.implicitHeight + Theme.spacingL * 2
+            radius: Theme.cornerRadius
+            color: Theme.surfaceContainerHigh
+
+            property bool expanded: false
+            property string activeTab: "basics"
+
+            Column {
+                id: guideCol
+                x: Theme.spacingL
+                y: Theme.spacingL
+                width: parent.width - Theme.spacingL * 2
+                spacing: Theme.spacingM
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingM
+
+                    Column {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        StyledText {
+                            text: I18n.t(root.uiLanguage, "settings.guide.title")
+                            font.pixelSize: Theme.fontSizeMedium
+                            font.weight: Font.Bold
+                            color: Theme.surfaceText
+                        }
+
+                        StyledText {
+                            width: parent.width
+                            text: I18n.t(root.uiLanguage, "settings.guide.subtitle")
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceVariantText
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    DankButton {
+                        text: userGuideCard.expanded
+                              ? I18n.t(root.uiLanguage, "settings.guide.close")
+                              : I18n.t(root.uiLanguage, "settings.guide.open")
+                        onClicked: userGuideCard.expanded = !userGuideCard.expanded
+                    }
+                }
+
+                Column {
+                    visible: userGuideCard.expanded
+                    width: parent.width
+                    spacing: Theme.spacingS
+
+                    Flow {
+                        width: parent.width
+                        spacing: Theme.spacingS
+
+                        Repeater {
+                            model: ["basics", "buttons", "providers", "voice", "messengers"]
+                            delegate: DankButton {
+                                required property string modelData
+                                readonly property bool isCurrent: userGuideCard.activeTab === modelData
+                                text: (isCurrent ? "• " : "") + I18n.t(root.uiLanguage, "settings.guide.tab." + modelData)
+                                onClicked: userGuideCard.activeTab = modelData
+                            }
+                        }
+                    }
+
+                    StyledRect {
+                        width: parent.width
+                        height: guideBodyText.implicitHeight + Theme.spacingM * 2
+                        radius: Theme.cornerRadius - Theme.spacingXXS
+                        color: Theme.surfaceContainer
+                        border.width: 1
+                        border.color: Theme.withAlpha(Theme.primary, 0.4)
+
+                        TextEdit {
+                            id: guideBodyText
+                            x: Theme.spacingM
+                            y: Theme.spacingM
+                            width: parent.width - Theme.spacingM * 2
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: Text.WordWrap
+                            font.pixelSize: Theme.fontSizeSmall
+                            color: Theme.surfaceText
+                            text: I18n.t(root.uiLanguage, "settings.guide.body." + userGuideCard.activeTab)
+                        }
+                    }
+                }
+            }
+        }
+
         StyledRect {
             width: parent.width
             height: settingsCol.implicitHeight + Theme.spacingL * 2
@@ -2203,10 +2298,12 @@ PluginSettings {
         }
 
         StyledRect {
+            id: wakeCard
             width: parent.width
             height: wakeCol.implicitHeight + Theme.spacingL * 2
             radius: Theme.cornerRadius
             color: Theme.surfaceContainerHigh
+            property bool showWakeHelp: false
 
             Column {
                 id: wakeCol
@@ -2215,11 +2312,64 @@ PluginSettings {
                 width: parent.width - Theme.spacingL * 2
                 spacing: Theme.spacingM
 
-                StyledText {
-                    text: I18n.t(root.uiLanguage, "settings.section.wake")
-                    font.pixelSize: Theme.fontSizeMedium
-                    font.weight: Font.Bold
-                    color: Theme.surfaceText
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingS
+
+                    StyledText {
+                        text: I18n.t(root.uiLanguage, "settings.section.wake")
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Bold
+                        color: Theme.surfaceText
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                    }
+
+                    StyledRect {
+                        width: 22
+                        height: 22
+                        radius: 11
+                        Layout.alignment: Qt.AlignVCenter
+                        color: wakeCard.showWakeHelp ? Theme.primary : Theme.surfaceContainer
+                        border.width: 1
+                        border.color: wakeCard.showWakeHelp ? Theme.primary : Theme.outlineVariant
+
+                        StyledText {
+                            anchors.centerIn: parent
+                            text: "i"
+                            font.pixelSize: Theme.fontSizeSmall - 1
+                            font.weight: Font.Bold
+                            color: wakeCard.showWakeHelp ? Theme.primaryText : Theme.surfaceText
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: wakeCard.showWakeHelp = !wakeCard.showWakeHelp
+                        }
+                    }
+                }
+
+                StyledRect {
+                    visible: wakeCard.showWakeHelp
+                    width: parent.width
+                    height: wakeHelpText.implicitHeight + Theme.spacingM * 2
+                    radius: Theme.cornerRadius - Theme.spacingXXS
+                    color: Theme.surfaceContainer
+                    border.width: 1
+                    border.color: Theme.withAlpha(Theme.primary, 0.45)
+
+                    TextEdit {
+                        id: wakeHelpText
+                        x: Theme.spacingM
+                        y: Theme.spacingM
+                        width: parent.width - Theme.spacingM * 2
+                        readOnly: true
+                        selectByMouse: true
+                        wrapMode: Text.WordWrap
+                        font.pixelSize: Theme.fontSizeSmall - 1
+                        color: Theme.surfaceText
+                        text: I18n.t(root.uiLanguage, "settings.wake.help")
+                    }
                 }
 
                 ToggleSetting {
