@@ -92,6 +92,7 @@ run again to update.
 | `--no-tts` | skip speech output & wake-word setup (Silero/Piper/Edge TTS + Vosk venv & models) |
 | `--speech-venv PATH` | reuse an existing venv that already has `torch`, `piper-tts`, `edge-tts` and `vosk` |
 | `--no-model` | don't pre-download the Whisper/Silero/Piper/Vosk models (Whisper downloads on first use) |
+| `--with-channels` | install the optional messenger channels venv (`telethon`, `maxapi-python`, `neonize`, `qrcode`, `pillow`) and register the `messengers` MCP server |
 
 Then, in DMS:
 
@@ -139,6 +140,7 @@ Then, in DMS:
 | Wake phrases | `привет джарвис, эй джарвис, слыш джарвис` | comma-separated activation phrases (2+ words recommended); supports both one-breath commands and greeting + pause |
 | Activation chime | on | short ascending tone (`assets/chime.wav`) played when a wake phrase triggers, with a **Test sound** button in settings |
 | Wake Word toggle hotkey (niri) | none | niri key combo (e.g. `Mod+Alt+M`) to mute/unmute wake listening (`dms ipc call dmsAgent toggleWake`) |
+| Messengers (`Telegram`, `MAX`, `WhatsApp`) | off | optional `systemd --user` daemon (`dms-agent-channels.service`, `channels/daemon.py`) for remote chat with Jarvis (`agy`/`claude`/`ollama`) and unified stdio MCP (`channels/messengers_mcp.py`) for reading/searching personal chats; outbound messages to contacts always require explicit confirmation (`prepare_send_message` → `confirm_send_message` or approve button); MAX/WhatsApp never auto-reply in Favorites/Saved Messages (dedicated 1-person group only, default `"Джарвис"`) |
 
 ### Providers
 

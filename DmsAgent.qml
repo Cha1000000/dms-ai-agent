@@ -387,7 +387,7 @@ PluginComponent {
             }
             Image {
                 visible: !AgentService.busy
-                source: root.aiIconSource(Theme.primary)
+                source: root.aiIconSource(AgentTheme.primary)
                 width: root.iconSize; height: root.iconSize
                 sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
                 smooth: true; anchors.verticalCenter: parent.verticalCenter
@@ -428,7 +428,7 @@ PluginComponent {
             }
             Image {
                 visible: !AgentService.busy
-                source: root.aiIconSource(Theme.primary)
+                source: root.aiIconSource(AgentTheme.primary)
                 width: root.iconSize; height: root.iconSize
                 sourceSize: Qt.size(root.iconSize * 2, root.iconSize * 2)
                 smooth: true; anchors.horizontalCenter: parent.horizontalCenter

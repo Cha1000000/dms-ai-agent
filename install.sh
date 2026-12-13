@@ -11,6 +11,7 @@
 #   --no-tts            skip speech output & wake-word setup (TTS + Vosk venv & models)
 #   --speech-venv PATH  reuse an existing venv with torch, piper-tts, edge-tts and vosk
 #   --no-model          do not pre-download the Whisper/Silero/Piper/Vosk models
+#   --with-channels     install messenger channels venv (Telegram/MAX/WhatsApp + MCP)
 #
 # Safe to re-run: it updates the plugin in place and only adds what is missing.
 
@@ -22,6 +23,7 @@ PLUGIN_DIR="$CONFIG_HOME/DankMaterialShell/plugins/dmsAgent"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/dms-ai-agent"
 VENV="$DATA_DIR/whisper-venv"
 SPEECH_VENV="$DATA_DIR/speech-venv"
+CHANNELS_VENV="$DATA_DIR/channels-venv"
 VOICES_DIR="$DATA_DIR/voices"
 SILERO_DIR="$VOICES_DIR/silero"
 SILERO_MODEL="v5_6_ru.pt"
@@ -38,6 +40,7 @@ HOTKEY="none"
 WITH_VOICE=1
 WITH_TTS=1
 WITH_MODEL=1
+WITH_CHANNELS=0
 REUSE_VENV=""
 REUSE_SPEECH_VENV=""
 
@@ -49,7 +52,8 @@ while [ $# -gt 0 ]; do
         --no-tts) WITH_TTS=0; shift ;;
         --speech-venv) REUSE_SPEECH_VENV="${2:?--speech-venv needs a path}"; shift 2 ;;
         --no-model) WITH_MODEL=0; shift ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        --with-channels) WITH_CHANNELS=1; shift ;;
+        -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -235,6 +239,31 @@ if [ "$WITH_TTS" = 1 ]; then
             rm -f "$vosk_zip"
         fi
     fi
+fi
+
+# --- 3c. Messenger channels (optional: Telegram, MAX, WhatsApp + MCP) -------------
+if [ "$WITH_CHANNELS" = 1 ]; then
+    bold "Messenger channels setup"
+    mkdir -p "$DATA_DIR"
+    if [ ! -x "$CHANNELS_VENV/bin/python" ]; then
+        if have uv; then
+            uv venv --python 3.12 "$CHANNELS_VENV" >/dev/null 2>&1 || python3 -m venv "$CHANNELS_VENV"
+        else
+            python3 -m venv "$CHANNELS_VENV"
+        fi
+    fi
+    if have uv; then
+        uv pip install --python "$CHANNELS_VENV/bin/python" -q telethon maxapi-python neonize qrcode pillow \
+            && ok "channels-venv ready ($CHANNELS_VENV)" \
+            || warn "could not install messenger packages into $CHANNELS_VENV"
+    else
+        "$CHANNELS_VENV/bin/pip" install -q telethon maxapi-python neonize qrcode pillow \
+            && ok "channels-venv ready ($CHANNELS_VENV)" \
+            || warn "could not install messenger packages into $CHANNELS_VENV"
+    fi
+    python3 "$PLUGIN_DIR/channels/config.py" register-mcp >/dev/null 2>&1 \
+        && ok "messengers MCP registered in ~/.local/state/dms-agent/mcp.json" \
+        || warn "could not register messengers MCP server"
 fi
 
 # --- 4. Hotkey --------------------------------------------------------------------

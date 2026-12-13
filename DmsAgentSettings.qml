@@ -2443,5 +2443,952 @@ PluginSettings {
                 }
             }
         }
+
+        StyledRect {
+            id: messengersCard
+            width: parent.width
+            height: msgCol.implicitHeight + Theme.spacingL * 2
+            radius: Theme.cornerRadius
+            color: Theme.surfaceContainerHigh
+
+            readonly property string cfgScript: decodeURIComponent(String(Qt.resolvedUrl("channels/config.py")).replace(/^file:\/\//, ""))
+            readonly property string authScript: decodeURIComponent(String(Qt.resolvedUrl("channels/auth_cli.py")).replace(/^file:\/\//, ""))
+            readonly property string venvPy: (Quickshell.env("HOME") || "") + "/.local/share/dms-ai-agent/channels-venv/bin/python"
+
+            property var statusObj: null
+            property var cfgObj: (statusObj && statusObj.config) ? statusObj.config : ({})
+            property bool serviceActive: !!(statusObj && statusObj.serviceActive)
+            property bool venvReady: !!(statusObj && statusObj.venvReady)
+            property var pendingSends: (statusObj && Array.isArray(statusObj.pendingSends)) ? statusObj.pendingSends : []
+            property var qrFiles: (statusObj && statusObj.qrFiles) ? statusObj.qrFiles : ({})
+            property var sessionFiles: (statusObj && statusObj.sessionFiles) ? statusObj.sessionFiles : ({})
+            property var chatCounts: (statusObj && statusObj.chatCounts) ? statusObj.chatCounts : ({})
+            property string activeQrPlatform: ""
+            property string feedbackText: ""
+            property bool showTgHelp: false
+            property bool showMaxHelp: false
+            property bool showWaHelp: false
+
+            function refreshStatus() {
+                if (chStatusProc.running)
+                    return;
+                chStatusProc.running = true;
+            }
+
+            function setField(section, key, val) {
+                chActionProc.command = ["python3", cfgScript, "set-field", section, key, JSON.stringify(val)];
+                chActionProc.running = true;
+            }
+
+            function saveSecret(section, key, secretValue) {
+                if (!secretValue || !secretValue.trim())
+                    return;
+                chSecretProc.pendingSecret = secretValue.trim();
+                chSecretProc.command = ["python3", cfgScript, "set-secret", section, key];
+                chSecretProc.stdinEnabled = true;
+                chSecretProc.running = true;
+            }
+
+            function runService(action) {
+                chActionProc.command = ["python3", cfgScript, "service", action];
+                chActionProc.running = true;
+            }
+
+            function handlePending(action, reqId) {
+                chActionProc.command = ["python3", cfgScript, action, String(reqId)];
+                chActionProc.running = true;
+            }
+
+            function startQrLink(platform) {
+                if (chQrProc.running)
+                    chQrProc.running = false;
+                activeQrPlatform = platform;
+                chQrProc.command = [venvPy, authScript, platform + "-qr"];
+                chQrProc.running = true;
+                qrPollTimer.restart();
+            }
+
+            Component.onCompleted: Qt.callLater(refreshStatus)
+
+            Timer {
+                id: qrPollTimer
+                interval: 2000
+                repeat: true
+                running: messengersCard.activeQrPlatform !== "" || messengersCard.pendingSends.length > 0
+                onTriggered: messengersCard.refreshStatus()
+            }
+
+            Process {
+                id: chStatusProc
+                command: ["python3", messengersCard.cfgScript, "status"]
+                stdout: StdioCollector {
+                    onStreamFinished: {
+                        try {
+                            const parsed = JSON.parse(String(text).trim());
+                            messengersCard.statusObj = parsed;
+                            const tg = (parsed.config && parsed.config.telegram) ? parsed.config.telegram : {};
+                            const mx = (parsed.config && parsed.config.max) ? parsed.config.max : {};
+                            const wa = (parsed.config && parsed.config.whatsapp) ? parsed.config.whatsapp : {};
+                            if (!tgAllowedField.activeFocus)
+                                tgAllowedField.text = Array.isArray(tg.allowedUserIds) ? tg.allowedUserIds.join(", ") : "";
+                            if (!tgApiIdField.activeFocus)
+                                tgApiIdField.text = String(tg.apiId || "");
+                            if (!maxGroupField.activeFocus)
+                                maxGroupField.text = String(mx.remoteChatName || "Джарвис");
+                            if (!waGroupField.activeFocus)
+                                waGroupField.text = String(wa.remoteChatName || "Джарвис");
+                        } catch (e) {}
+                    }
+                }
+            }
+
+            Process {
+                id: chActionProc
+                onExited: {
+                    messengersCard.feedbackText = I18n.t(root.uiLanguage, "settings.messengers.saved");
+                    messengersCard.refreshStatus();
+                }
+            }
+
+            Process {
+                id: chSecretProc
+                property string pendingSecret: ""
+                stdinEnabled: true
+                onStarted: {
+                    write(pendingSecret + "\n");
+                    stdinEnabled = false;
+                    pendingSecret = "";
+                }
+                onExited: {
+                    messengersCard.feedbackText = I18n.t(root.uiLanguage, "settings.messengers.saved");
+                    messengersCard.refreshStatus();
+                }
+            }
+
+            Process {
+                id: chQrProc
+                onExited: {
+                    messengersCard.activeQrPlatform = "";
+                    messengersCard.refreshStatus();
+                }
+            }
+
+            Column {
+                id: msgCol
+                x: Theme.spacingL
+                y: Theme.spacingL
+                width: parent.width - Theme.spacingL * 2
+                spacing: Theme.spacingM
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingS
+
+                    Rectangle {
+                        width: 10
+                        height: 10
+                        radius: 5
+                        Layout.alignment: Qt.AlignVCenter
+                        color: messengersCard.serviceActive ? "#22c55e" : Theme.surfaceVariantText
+                    }
+
+                    StyledText {
+                        text: I18n.t(root.uiLanguage, "settings.section.messengers")
+                        font.pixelSize: Theme.fontSizeMedium
+                        font.weight: Font.Bold
+                        color: Theme.surfaceText
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                    }
+
+                    DankButton {
+                        text: I18n.t(root.uiLanguage, "settings.messengers.refresh")
+                        onClicked: messengersCard.refreshStatus()
+                    }
+                }
+
+                StyledText {
+                    width: parent.width
+                    text: I18n.t(root.uiLanguage, "settings.messengers.desc")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                    wrapMode: Text.WordWrap
+                }
+
+                StyledText {
+                    visible: messengersCard.statusObj !== null && !messengersCard.venvReady
+                    width: parent.width
+                    text: I18n.t(root.uiLanguage, "settings.messengers.venvMissing")
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: "#f59e0b"
+                    wrapMode: Text.WordWrap
+                }
+
+                Flow {
+                    width: parent.width
+                    spacing: Theme.spacingS
+
+                    StyledText {
+                        text: messengersCard.serviceActive
+                              ? I18n.t(root.uiLanguage, "settings.messengers.serviceRunning")
+                              : I18n.t(root.uiLanguage, "settings.messengers.serviceStopped")
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: messengersCard.serviceActive ? "#22c55e" : Theme.surfaceVariantText
+                        height: svcStartBtn.implicitHeight
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    DankButton {
+                        id: svcStartBtn
+                        text: messengersCard.serviceActive
+                              ? I18n.t(root.uiLanguage, "settings.messengers.serviceStop")
+                              : I18n.t(root.uiLanguage, "settings.messengers.serviceStart")
+                        onClicked: messengersCard.runService(messengersCard.serviceActive ? "stop" : "start")
+                    }
+
+                    DankButton {
+                        visible: messengersCard.serviceActive
+                        text: I18n.t(root.uiLanguage, "settings.messengers.serviceRestart")
+                        onClicked: messengersCard.runService("restart")
+                    }
+                }
+
+                // Default provider & voice reply controls
+                Flow {
+                    width: parent.width
+                    spacing: Theme.spacingS
+
+                    StyledText {
+                        text: I18n.t(root.uiLanguage, "settings.messengers.provider") + ":"
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceText
+                        height: 30
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    Repeater {
+                        model: ["agy", "claude", "ollama"]
+                        delegate: DankButton {
+                            required property string modelData
+                            readonly property bool isCurrent: String(messengersCard.cfgObj.provider || "agy") === modelData
+                            text: isCurrent ? ("• " + modelData) : modelData
+                            onClicked: messengersCard.setField("_", "provider", modelData)
+                        }
+                    }
+                }
+
+                RowLayout {
+                    width: parent.width
+                    spacing: Theme.spacingM
+
+                    StyledText {
+                        text: I18n.t(root.uiLanguage, "settings.messengers.voiceReply")
+                        font.pixelSize: Theme.fontSizeSmall
+                        color: Theme.surfaceText
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                    }
+
+                    DToggle {
+                        checked: !!messengersCard.cfgObj.voiceReply
+                        onToggled: isChecked => messengersCard.setField("_", "voiceReply", isChecked)
+                    }
+                }
+
+                // Pending outbound confirmations (hard safety gate)
+                StyledRect {
+                    visible: messengersCard.pendingSends.length > 0
+                    width: parent.width
+                    height: pendingCol.implicitHeight + Theme.spacingM * 2
+                    radius: Theme.cornerRadius - Theme.spacingXXS
+                    color: Theme.surfaceContainerHighest
+                    border.width: 1
+                    border.color: "#f59e0b"
+
+                    Column {
+                        id: pendingCol
+                        x: Theme.spacingM
+                        y: Theme.spacingM
+                        width: parent.width - Theme.spacingM * 2
+                        spacing: Theme.spacingS
+
+                        StyledText {
+                            text: I18n.t(root.uiLanguage, "settings.messengers.pendingTitle")
+                            font.pixelSize: Theme.fontSizeSmall
+                            font.weight: Font.Bold
+                            color: "#f59e0b"
+                        }
+
+                        Repeater {
+                            model: messengersCard.pendingSends
+                            delegate: Column {
+                                required property var modelData
+                                width: pendingCol.width
+                                spacing: 4
+
+                                StyledText {
+                                    width: parent.width
+                                    text: "[" + String(modelData.platform || "") + "] → " + String(modelData.chat_title || modelData.chat_id || "")
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    font.weight: Font.DemiBold
+                                    color: Theme.surfaceText
+                                    wrapMode: Text.WordWrap
+                                }
+                                StyledText {
+                                    width: parent.width
+                                    text: String(modelData.text || "")
+                                    font.pixelSize: Theme.fontSizeSmall
+                                    color: Theme.surfaceVariantText
+                                    wrapMode: Text.WordWrap
+                                }
+                                Row {
+                                    spacing: Theme.spacingS
+                                    DankButton {
+                                        text: I18n.t(root.uiLanguage, "settings.messengers.approve")
+                                        onClicked: messengersCard.handlePending("approve-send", modelData.id)
+                                    }
+                                    DankButton {
+                                        text: I18n.t(root.uiLanguage, "settings.messengers.cancel")
+                                        onClicked: messengersCard.handlePending("cancel-send", modelData.id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 1. Telegram subcard
+                StyledRect {
+                    width: parent.width
+                    height: tgCol.implicitHeight + Theme.spacingM * 2
+                    radius: Theme.cornerRadius - Theme.spacingXXS
+                    color: Theme.surfaceContainerHighest
+
+                    Column {
+                        id: tgCol
+                        x: Theme.spacingM
+                        y: Theme.spacingM
+                        width: parent.width - Theme.spacingM * 2
+                        spacing: Theme.spacingS
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            StyledText {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.tg.title")
+                                font.pixelSize: Theme.fontSizeSmall
+                                font.weight: Font.Bold
+                                color: Theme.surfaceText
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+
+                            StyledRect {
+                                width: 22
+                                height: 22
+                                radius: 11
+                                Layout.alignment: Qt.AlignVCenter
+                                color: messengersCard.showTgHelp ? Theme.primary : Theme.surfaceContainer
+                                border.width: 1
+                                border.color: messengersCard.showTgHelp ? Theme.primary : Theme.outlineVariant
+
+                                StyledText {
+                                    anchors.centerIn: parent
+                                    text: "i"
+                                    font.pixelSize: Theme.fontSizeSmall - 1
+                                    font.weight: Font.Bold
+                                    color: messengersCard.showTgHelp ? Theme.primaryText : Theme.surfaceText
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: messengersCard.showTgHelp = !messengersCard.showTgHelp
+                                }
+                            }
+
+                            DToggle {
+                                checked: !!(messengersCard.cfgObj.telegram && messengersCard.cfgObj.telegram.enabled)
+                                onToggled: isChecked => messengersCard.setField("telegram", "enabled", isChecked)
+                            }
+                        }
+
+                        StyledRect {
+                            visible: messengersCard.showTgHelp
+                            width: parent.width
+                            height: tgHelpText.implicitHeight + Theme.spacingM * 2
+                            radius: Theme.cornerRadius - Theme.spacingXXS
+                            color: Theme.surfaceContainer
+                            border.width: 1
+                            border.color: Theme.withAlpha(Theme.primary, 0.45)
+
+                            TextEdit {
+                                id: tgHelpText
+                                x: Theme.spacingM
+                                y: Theme.spacingM
+                                width: parent.width - Theme.spacingM * 2
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceText
+                                text: I18n.t(root.uiLanguage, "settings.messengers.tg.help")
+                            }
+                        }
+
+                        StyledText {
+                            width: parent.width
+                            text: I18n.t(root.uiLanguage, "settings.messengers.tg.desc")
+                            font.pixelSize: Theme.fontSizeSmall - 1
+                            color: Theme.surfaceVariantText
+                            wrapMode: Text.WordWrap
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            DankTextField {
+                                id: tgTokenField
+                                Layout.fillWidth: true
+                                showPasswordToggle: true
+                                echoMode: TextInput.Password
+                                placeholderText: (messengersCard.cfgObj.telegram && messengersCard.cfgObj.telegram.hasBotToken)
+                                                 ? I18n.t(root.uiLanguage, "settings.messengers.tg.tokenSaved")
+                                                 : I18n.t(root.uiLanguage, "settings.messengers.tg.tokenPlaceholder")
+                            }
+
+                            DankButton {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.save")
+                                onClicked: {
+                                    if (!tgTokenField.text.trim()) return;
+                                    messengersCard.saveSecret("telegram", "botToken", tgTokenField.text);
+                                    tgTokenField.text = "";
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            DankTextField {
+                                id: tgAllowedField
+                                Layout.fillWidth: true
+                                placeholderText: I18n.t(root.uiLanguage, "settings.messengers.tg.allowedPlaceholder")
+                            }
+
+                            DankButton {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.save")
+                                onClicked: {
+                                    const raw = tgAllowedField.text.split(",");
+                                    const ids = [];
+                                    for (let i = 0; i < raw.length; i++) {
+                                        const s = raw[i].trim();
+                                        if (s) {
+                                            const n = parseInt(s, 10);
+                                            ids.push(isNaN(n) ? s : n);
+                                        }
+                                    }
+                                    messengersCard.setField("telegram", "allowedUserIds", ids);
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            DankTextField {
+                                id: tgApiIdField
+                                Layout.fillWidth: true
+                                placeholderText: I18n.t(root.uiLanguage, "settings.messengers.tg.apiId")
+                            }
+
+                            DankButton {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.save")
+                                onClicked: messengersCard.setField("telegram", "apiId", tgApiIdField.text.trim())
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            DankTextField {
+                                id: tgApiHashField
+                                Layout.fillWidth: true
+                                showPasswordToggle: true
+                                echoMode: TextInput.Password
+                                placeholderText: (messengersCard.cfgObj.telegram && messengersCard.cfgObj.telegram.hasApiHash)
+                                                 ? I18n.t(root.uiLanguage, "settings.messengers.tg.apiHashSaved")
+                                                 : I18n.t(root.uiLanguage, "settings.messengers.tg.apiHashPlaceholder")
+                            }
+
+                            DankButton {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.save")
+                                onClicked: {
+                                    if (!tgApiHashField.text.trim()) return;
+                                    messengersCard.saveSecret("telegram", "apiHash", tgApiHashField.text);
+                                    tgApiHashField.text = "";
+                                }
+                            }
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            DankButton {
+                                text: messengersCard.activeQrPlatform === "telegram"
+                                      ? I18n.t(root.uiLanguage, "settings.messengers.linkingQr")
+                                      : I18n.t(root.uiLanguage, "settings.messengers.linkQr")
+                                enabled: messengersCard.venvReady
+                                         && !!(messengersCard.cfgObj.telegram
+                                               && messengersCard.cfgObj.telegram.apiId
+                                               && messengersCard.cfgObj.telegram.hasApiHash)
+                                onClicked: messengersCard.startQrLink("telegram")
+                            }
+
+                            StyledText {
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                                height: 30
+                                verticalAlignment: Text.AlignVCenter
+                                text: (messengersCard.sessionFiles.telegramUser
+                                       ? I18n.t(root.uiLanguage, "settings.messengers.linked")
+                                       : I18n.t(root.uiLanguage, "settings.messengers.notLinked"))
+                                      + " • "
+                                      + I18n.t(root.uiLanguage, "settings.messengers.indexedChats", { n: messengersCard.chatCounts.telegram || 0 })
+                            }
+                        }
+
+                        Column {
+                            visible: !!(messengersCard.qrFiles && messengersCard.qrFiles.telegram)
+                            width: parent.width
+                            spacing: Theme.spacingXS
+
+                            StyledText {
+                                width: parent.width
+                                text: I18n.t(root.uiLanguage, "settings.messengers.qrHint")
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Rectangle {
+                                width: 196
+                                height: 196
+                                radius: Theme.cornerRadius
+                                color: "#ffffff"
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    cache: false
+                                    fillMode: Image.PreserveAspectFit
+                                    source: (messengersCard.qrFiles && messengersCard.qrFiles.telegram)
+                                            ? ("file://" + messengersCard.qrFiles.telegram.path + "?t=" + messengersCard.qrFiles.telegram.mtime)
+                                            : ""
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. MAX subcard
+                StyledRect {
+                    width: parent.width
+                    height: maxCol.implicitHeight + Theme.spacingM * 2
+                    radius: Theme.cornerRadius - Theme.spacingXXS
+                    color: Theme.surfaceContainerHighest
+
+                    Column {
+                        id: maxCol
+                        x: Theme.spacingM
+                        y: Theme.spacingM
+                        width: parent.width - Theme.spacingM * 2
+                        spacing: Theme.spacingS
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            StyledText {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.max.title")
+                                font.pixelSize: Theme.fontSizeSmall
+                                font.weight: Font.Bold
+                                color: Theme.surfaceText
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+
+                            StyledRect {
+                                width: 22
+                                height: 22
+                                radius: 11
+                                Layout.alignment: Qt.AlignVCenter
+                                color: messengersCard.showMaxHelp ? Theme.primary : Theme.surfaceContainer
+                                border.width: 1
+                                border.color: messengersCard.showMaxHelp ? Theme.primary : Theme.outlineVariant
+
+                                StyledText {
+                                    anchors.centerIn: parent
+                                    text: "i"
+                                    font.pixelSize: Theme.fontSizeSmall - 1
+                                    font.weight: Font.Bold
+                                    color: messengersCard.showMaxHelp ? Theme.primaryText : Theme.surfaceText
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: messengersCard.showMaxHelp = !messengersCard.showMaxHelp
+                                }
+                            }
+
+                            DToggle {
+                                checked: !!(messengersCard.cfgObj.max && messengersCard.cfgObj.max.enabled)
+                                onToggled: isChecked => messengersCard.setField("max", "enabled", isChecked)
+                            }
+                        }
+
+                        StyledRect {
+                            visible: messengersCard.showMaxHelp
+                            width: parent.width
+                            height: maxHelpText.implicitHeight + Theme.spacingM * 2
+                            radius: Theme.cornerRadius - Theme.spacingXXS
+                            color: Theme.surfaceContainer
+                            border.width: 1
+                            border.color: Theme.withAlpha(Theme.primary, 0.45)
+
+                            TextEdit {
+                                id: maxHelpText
+                                x: Theme.spacingM
+                                y: Theme.spacingM
+                                width: parent.width - Theme.spacingM * 2
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceText
+                                text: I18n.t(root.uiLanguage, "settings.messengers.max.help")
+                            }
+                        }
+
+                        StyledText {
+                            width: parent.width
+                            text: I18n.t(root.uiLanguage, "settings.messengers.max.desc")
+                            font.pixelSize: Theme.fontSizeSmall - 1
+                            color: Theme.surfaceVariantText
+                            wrapMode: Text.WordWrap
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingM
+                            StyledText {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.mcpToggle")
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceText
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+                            DToggle {
+                                checked: !!(messengersCard.cfgObj.max && messengersCard.cfgObj.max.mcpEnabled)
+                                onToggled: isChecked => messengersCard.setField("max", "mcpEnabled", isChecked)
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingM
+                            StyledText {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.remoteToggle")
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceText
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+                            DToggle {
+                                checked: !!(messengersCard.cfgObj.max && messengersCard.cfgObj.max.remoteEnabled)
+                                onToggled: isChecked => messengersCard.setField("max", "remoteEnabled", isChecked)
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+                            visible: !!(messengersCard.cfgObj.max && messengersCard.cfgObj.max.remoteEnabled)
+
+                            DankTextField {
+                                id: maxGroupField
+                                Layout.fillWidth: true
+                                placeholderText: I18n.t(root.uiLanguage, "settings.messengers.remoteChatName")
+                            }
+
+                            DankButton {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.save")
+                                onClicked: messengersCard.setField("max", "remoteChatName", maxGroupField.text.trim() || "Джарвис")
+                            }
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            DankButton {
+                                text: messengersCard.activeQrPlatform === "max"
+                                      ? I18n.t(root.uiLanguage, "settings.messengers.linkingQr")
+                                      : I18n.t(root.uiLanguage, "settings.messengers.linkQr")
+                                enabled: messengersCard.venvReady
+                                onClicked: messengersCard.startQrLink("max")
+                            }
+
+                            StyledText {
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                                height: 30
+                                verticalAlignment: Text.AlignVCenter
+                                text: (messengersCard.sessionFiles.max
+                                       ? I18n.t(root.uiLanguage, "settings.messengers.linked")
+                                       : I18n.t(root.uiLanguage, "settings.messengers.notLinked"))
+                                      + " • "
+                                      + I18n.t(root.uiLanguage, "settings.messengers.indexedChats", { n: messengersCard.chatCounts.max || 0 })
+                            }
+                        }
+
+                        Column {
+                            visible: !!(messengersCard.qrFiles && messengersCard.qrFiles.max)
+                            width: parent.width
+                            spacing: Theme.spacingXS
+
+                            StyledText {
+                                width: parent.width
+                                text: I18n.t(root.uiLanguage, "settings.messengers.qrHint")
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Rectangle {
+                                width: 196
+                                height: 196
+                                radius: Theme.cornerRadius
+                                color: "#ffffff"
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    cache: false
+                                    fillMode: Image.PreserveAspectFit
+                                    source: (messengersCard.qrFiles && messengersCard.qrFiles.max)
+                                            ? ("file://" + messengersCard.qrFiles.max.path + "?t=" + messengersCard.qrFiles.max.mtime)
+                                            : ""
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3. WhatsApp subcard
+                StyledRect {
+                    width: parent.width
+                    height: waCol.implicitHeight + Theme.spacingM * 2
+                    radius: Theme.cornerRadius - Theme.spacingXXS
+                    color: Theme.surfaceContainerHighest
+
+                    Column {
+                        id: waCol
+                        x: Theme.spacingM
+                        y: Theme.spacingM
+                        width: parent.width - Theme.spacingM * 2
+                        spacing: Theme.spacingS
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            StyledText {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.wa.title")
+                                font.pixelSize: Theme.fontSizeSmall
+                                font.weight: Font.Bold
+                                color: Theme.surfaceText
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+
+                            StyledRect {
+                                width: 22
+                                height: 22
+                                radius: 11
+                                Layout.alignment: Qt.AlignVCenter
+                                color: messengersCard.showWaHelp ? Theme.primary : Theme.surfaceContainer
+                                border.width: 1
+                                border.color: messengersCard.showWaHelp ? Theme.primary : Theme.outlineVariant
+
+                                StyledText {
+                                    anchors.centerIn: parent
+                                    text: "i"
+                                    font.pixelSize: Theme.fontSizeSmall - 1
+                                    font.weight: Font.Bold
+                                    color: messengersCard.showWaHelp ? Theme.primaryText : Theme.surfaceText
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: messengersCard.showWaHelp = !messengersCard.showWaHelp
+                                }
+                            }
+
+                            DToggle {
+                                checked: !!(messengersCard.cfgObj.whatsapp && messengersCard.cfgObj.whatsapp.enabled)
+                                onToggled: isChecked => messengersCard.setField("whatsapp", "enabled", isChecked)
+                            }
+                        }
+
+                        StyledRect {
+                            visible: messengersCard.showWaHelp
+                            width: parent.width
+                            height: waHelpText.implicitHeight + Theme.spacingM * 2
+                            radius: Theme.cornerRadius - Theme.spacingXXS
+                            color: Theme.surfaceContainer
+                            border.width: 1
+                            border.color: Theme.withAlpha(Theme.primary, 0.45)
+
+                            TextEdit {
+                                id: waHelpText
+                                x: Theme.spacingM
+                                y: Theme.spacingM
+                                width: parent.width - Theme.spacingM * 2
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceText
+                                text: I18n.t(root.uiLanguage, "settings.messengers.wa.help")
+                            }
+                        }
+
+                        StyledText {
+                            width: parent.width
+                            text: I18n.t(root.uiLanguage, "settings.messengers.wa.desc")
+                            font.pixelSize: Theme.fontSizeSmall - 1
+                            color: Theme.surfaceVariantText
+                            wrapMode: Text.WordWrap
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingM
+                            StyledText {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.mcpToggle")
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceText
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+                            DToggle {
+                                checked: !!(messengersCard.cfgObj.whatsapp && messengersCard.cfgObj.whatsapp.mcpEnabled)
+                                onToggled: isChecked => messengersCard.setField("whatsapp", "mcpEnabled", isChecked)
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingM
+                            StyledText {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.remoteToggle")
+                                font.pixelSize: Theme.fontSizeSmall
+                                color: Theme.surfaceText
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                            }
+                            DToggle {
+                                checked: !!(messengersCard.cfgObj.whatsapp && messengersCard.cfgObj.whatsapp.remoteEnabled)
+                                onToggled: isChecked => messengersCard.setField("whatsapp", "remoteEnabled", isChecked)
+                            }
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.spacingS
+                            visible: !!(messengersCard.cfgObj.whatsapp && messengersCard.cfgObj.whatsapp.remoteEnabled)
+
+                            DankTextField {
+                                id: waGroupField
+                                Layout.fillWidth: true
+                                placeholderText: I18n.t(root.uiLanguage, "settings.messengers.remoteChatName")
+                            }
+
+                            DankButton {
+                                text: I18n.t(root.uiLanguage, "settings.messengers.save")
+                                onClicked: messengersCard.setField("whatsapp", "remoteChatName", waGroupField.text.trim() || "Джарвис")
+                            }
+                        }
+
+                        Flow {
+                            width: parent.width
+                            spacing: Theme.spacingS
+
+                            DankButton {
+                                text: messengersCard.activeQrPlatform === "whatsapp"
+                                      ? I18n.t(root.uiLanguage, "settings.messengers.linkingQr")
+                                      : I18n.t(root.uiLanguage, "settings.messengers.linkQr")
+                                enabled: messengersCard.venvReady
+                                onClicked: messengersCard.startQrLink("whatsapp")
+                            }
+
+                            StyledText {
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                                height: 30
+                                verticalAlignment: Text.AlignVCenter
+                                text: (messengersCard.sessionFiles.whatsapp
+                                       ? I18n.t(root.uiLanguage, "settings.messengers.linked")
+                                       : I18n.t(root.uiLanguage, "settings.messengers.notLinked"))
+                                      + " • "
+                                      + I18n.t(root.uiLanguage, "settings.messengers.indexedChats", { n: messengersCard.chatCounts.whatsapp || 0 })
+                            }
+                        }
+
+                        Column {
+                            visible: !!(messengersCard.qrFiles && messengersCard.qrFiles.whatsapp)
+                            width: parent.width
+                            spacing: Theme.spacingXS
+
+                            StyledText {
+                                width: parent.width
+                                text: I18n.t(root.uiLanguage, "settings.messengers.qrHint")
+                                font.pixelSize: Theme.fontSizeSmall - 1
+                                color: Theme.surfaceVariantText
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Rectangle {
+                                width: 196
+                                height: 196
+                                radius: Theme.cornerRadius
+                                color: "#ffffff"
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    cache: false
+                                    fillMode: Image.PreserveAspectFit
+                                    source: (messengersCard.qrFiles && messengersCard.qrFiles.whatsapp)
+                                            ? ("file://" + messengersCard.qrFiles.whatsapp.path + "?t=" + messengersCard.qrFiles.whatsapp.mtime)
+                                            : ""
+                                }
+                            }
+                        }
+                    }
+                }
+
+                StyledText {
+                    visible: messengersCard.feedbackText !== ""
+                    width: parent.width
+                    text: messengersCard.feedbackText
+                    font.pixelSize: Theme.fontSizeSmall
+                    color: Theme.surfaceVariantText
+                }
+            }
+        }
     }
 }
