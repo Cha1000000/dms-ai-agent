@@ -248,8 +248,8 @@ Item {
     // that is left is what gets the glass. The input card is never cut.
     function glassPart(item) {
         // A bubble being destroyed can still be asked once before the list drops it.
-        if (!item || !item.parent) return Qt.rect(0, 0, 0, 0);
-        if (item === inputCard) return Qt.rect(0, 0, item.width, item.height);
+        if (!item || !item.parent || !item.visible) return Qt.rect(0, 0, 0, 0);
+        if (item === inputCard || item === activityBar) return Qt.rect(0, 0, item.width, item.height);
         var f = messageFlick.mapToItem(item, 0, 0);
         var top = Math.max(0, f.y), bottom = Math.min(item.height, f.y + messageFlick.height);
         var left = Math.max(0, f.x), right = Math.min(item.width, f.x + messageFlick.width);
@@ -1747,11 +1747,86 @@ Item {
     }
 
 
-    // --- Messages container (fills space above input) ---
+    // --- Live Activity Pill (floats right above inputCard while agent is busy) ---
+    Rectangle {
+        id: activityBar
+        visible: AgentService.busy && AgentService.liveActivity !== "" && AgentService.permissionQueue.length === 0
+        anchors.bottom: inputCard.top
+        anchors.bottomMargin: chatRoot.gap
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: Theme.spacingS
+        anchors.rightMargin: Theme.spacingS
+        height: Math.max(chatRoot.chipSize, activityRow.implicitHeight + Theme.spacingXS * 2)
+        radius: height / 2
+        color: chatRoot.bubbleColor(AgentTheme.surfaceContainer, 0.78)
+        border.width: 1
+        border.color: Theme.withAlpha(AgentTheme.primary, 0.35)
+        z: 9
+
+        Component.onCompleted: chatRoot.glassReg(activityBar)
+        Component.onDestruction: chatRoot.glassUnreg(activityBar)
+        onVisibleChanged: chatRoot.bumpGlass()
+        onYChanged: chatRoot.bumpGlass()
+        onHeightChanged: chatRoot.bumpGlass()
+
+        Loader {
+            anchors.fill: parent
+            active: chatRoot.glassOn && activityBar.visible
+            sourceComponent: GlassSpecular { radius: activityBar.radius }
+        }
+
+        RowLayout {
+            id: activityRow
+            anchors.fill: parent
+            anchors.leftMargin: Theme.spacingM
+            anchors.rightMargin: Theme.spacingM
+            spacing: chatRoot.gap
+
+            Rectangle {
+                width: 7
+                height: 7
+                radius: 3.5
+                Layout.alignment: Qt.AlignVCenter
+                color: AgentService.liveActivityKind === "tool" ? AgentTheme.accentOnTint : AgentTheme.primary
+                SequentialAnimation on opacity {
+                    running: activityBar.visible
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 0.25; duration: 650; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1.0; duration: 650; easing.type: Easing.InOutSine }
+                }
+            }
+
+            StyledText {
+                id: activityLabel
+                text: AgentService.liveActivity
+                color: AgentTheme.surfaceText
+                font.pixelSize: Theme.fontSizeSmall
+                wrapMode: Text.NoWrap
+                maximumLineCount: 1
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.alignment: Qt.AlignVCenter
+                TipArea { text: activityLabel.truncated ? AgentService.liveActivity : "" }
+            }
+
+            StyledText {
+                visible: AgentService.liveElapsedText !== ""
+                text: AgentService.liveElapsedText
+                color: Theme.withAlpha(AgentTheme.surfaceVariantText, 0.75)
+                font.pixelSize: Theme.fontSizeSmall - 1
+                wrapMode: Text.NoWrap
+                Layout.alignment: Qt.AlignVCenter
+            }
+        }
+    }
+
+    // --- Messages container (fills space above input / activity bar) ---
     DankFlickable {
         id: messageFlick
         anchors.top: parent.top
-        anchors.bottom: inputCard.top
+        anchors.bottom: activityBar.visible ? activityBar.top : inputCard.top
         anchors.bottomMargin: Theme.spacingM
         anchors.left: parent.left; anchors.right: parent.right
         anchors.leftMargin: Theme.spacingS; anchors.rightMargin: Theme.spacingS

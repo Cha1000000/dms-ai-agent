@@ -3,7 +3,7 @@
     "id": "dmsAgent",
     "name": "DMS AI Agent",
     "description": "AI desktop assistant: multi-provider (Claude Code, CheapVibeCode, Qoder, Kimi Code, Antigravity, local Ollama + MCP), voice dialog (Whisper + Silero/Edge/Piper TTS + Vosk Wake Word), local MEMORY.md, and Telegram/MAX/WhatsApp channels",
-    "version": "0.8.2",
+    "version": "0.8.3",
     "license": "MIT",
     "author": "francis, Cha1000000",
     "icon": "smart_toy",

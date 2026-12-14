@@ -6,6 +6,7 @@ import Quickshell.Io
 import "i18n.js" as I18n
 import "providers.js" as Providers
 import "tts_stream.js" as TtsStream
+import "activity.js" as Activity
 
 Singleton {
     id: root
@@ -507,6 +508,47 @@ Singleton {
 
     property bool busy: false
     property string statusText: tr("status.ready")
+    // Live single-line activity shown in the floating pill above the input card
+    // while the agent is thinking, running tools, or writing. Cleared on idle.
+    property string liveActivity: ""
+    property string liveActivityKind: "thinking"   // prep | thinking | tool | writing
+    property int liveElapsedSec: 0
+    property string _thoughtBuf: ""
+
+    onBusyChanged: {
+        if (busy) {
+            liveElapsedSec = 0;
+            _thoughtBuf = "";
+            if (!liveActivity) {
+                liveActivityKind = "thinking";
+                liveActivity = tr("status.thinking");
+            }
+        } else {
+            liveElapsedSec = 0;
+            _thoughtBuf = "";
+            liveActivity = "";
+        }
+    }
+
+    Timer {
+        id: busyElapsedTimer
+        interval: 1000
+        repeat: true
+        running: root.busy
+        onTriggered: root.liveElapsedSec += 1
+    }
+
+    function setLiveActivity(text, kind) {
+        var s = String(text || "").trim();
+        if (!s) return;
+        liveActivityKind = kind || "thinking";
+        liveActivity = s;
+    }
+
+    readonly property string liveElapsedText: {
+        void uiLanguage;
+        return Activity.formatElapsed(liveElapsedSec, tr);
+    }
     property var messages: []
     property bool popoutVisible: false
     property string sessionId: ""
@@ -1703,6 +1745,7 @@ Singleton {
         busy = true;
         loadingSession = true;
         statusText = tr("status.loadingSession");
+        setLiveActivity(tr("status.loadingSession"), "prep");
 
         // The restore reads the transcripts of the provider that is current
         // now. A provider switch while it runs makes the answer belong to the
@@ -1853,6 +1896,7 @@ Singleton {
             prefetchContext(intent, function(ctx) { if (request === _requestId) callClaude(text + "\n" + ctx); });
         } else {
             statusText = tr("status.thinking");
+            setLiveActivity(tr("status.thinking"), "thinking");
             callClaude(text);
         }
     }
@@ -1861,6 +1905,7 @@ Singleton {
     function prefetchContext(intent, callback) {
         if (intent.intent === "goto") {
             statusText = tr("status.scanningWindows");
+            setLiveActivity(tr("status.scanningWindows"), "prep");
             runQuietExit("niri msg -j windows 2>/dev/null", function(output) {
                 var windows; try { windows = JSON.parse(output); } catch(e) { windows = []; }
                 var summary = windows.map(function(w) {
@@ -1870,11 +1915,13 @@ Singleton {
             });
         } else if (intent.intent === "close") {
             statusText = tr("status.scanningProcesses");
+            setLiveActivity(tr("status.scanningProcesses"), "prep");
             runQuietExit("ps aux | grep -iv grep | grep -i " + shellQuote(intent.target) + " | head -10", function(output) {
                 callback("[Matching processes]\n" + String(output).trim());
             });
         } else if (intent.intent === "open") {
             statusText = tr("status.searchingApps");
+            setLiveActivity(tr("status.searchingApps"), "prep");
             var q = intent.target.toLowerCase();
             var cmd = "for dir in /usr/share/applications /usr/local/share/applications \"$HOME/.local/share/applications\"; do "
                 + "[ -d \"$dir\" ] || continue; grep -ril " + shellQuote(q) + " \"$dir\"/*.desktop 2>/dev/null; done "
@@ -2284,13 +2331,21 @@ Singleton {
                 var block = content[i];
                 if (block.type === "thinking") {
                     statusText = tr("status.thinking");
+                    if (block.thinking) {
+                        _thoughtBuf = (_thoughtBuf + String(block.thinking)).slice(-4096);
+                        var thoughtLine = Activity.extractThoughtSummary(_thoughtBuf, 82);
+                        setLiveActivity(thoughtLine || tr("status.thinking"), "thinking");
+                    } else if (!liveActivity) {
+                        setLiveActivity(tr("status.thinking"), "thinking");
+                    }
                 } else if (block.type === "tool_use") {
                     var newNames = Object.assign({}, _toolNames);
                     newNames[block.id] = block.name;
                     _toolNames = newNames;
                     var step = describeTool(block.name, block.input);
-                    addMessage("tool_status", step);
                     statusText = step;
+                    _thoughtBuf = "";
+                    setLiveActivity(Activity.humanizeTool(block.name, block.input, tr, homeDir), "tool");
                 } else if (block.type === "text" && block.text) {
                     // Some providers send one text block per model turn (or per
                     // streamed chunk) and their "result" carries no answer;
@@ -2299,6 +2354,7 @@ Singleton {
                     // result's own `result` field still wins in resultText().
                     _lastText = _lastText ? _lastText + "\n\n" + block.text : block.text;
                     statusText = tr("status.writing");
+                    setLiveActivity(tr("status.writing"), "writing");
                     if (_ttsPendingStream && _ttsBuffer && !_ttsManuallyStopped) {
                         var deltaForTts = (_ttsStreamHadText ? "\n\n" : "") + block.text;
                         _ttsStreamHadText = true;
@@ -2316,7 +2372,9 @@ Singleton {
                 if (res.is_error) {
                     addMessage("tool_status", "✗ " + (_toolNames[res.tool_use_id] || "tool") + " failed");
                 }
+                _thoughtBuf = "";
                 statusText = tr(activeEffort !== "" ? "status.thinking" : "status.processing");
+                setLiveActivity(tr("status.analyzingResult"), "thinking");
             }
         } else if (ev.type === "result") {
             _gotResult = true;

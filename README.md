@@ -25,7 +25,7 @@ original has not changed since April 2026, and nothing is merged from it automat
 
 | | Original | This fork |
 |---|---|---|
-| While the agent works | only "Processing..." | every tool call appears in the chat as it happens |
+| While the agent works | only "Processing..." | compact floating activity bar right above the input card showing live reasoning steps, human-readable tool actions, and an elapsed timer — disappears once the answer is ready |
 | Cancel | hid the request, Claude kept running in the background | really stops the agent |
 | History | always empty (path hardcoded to the author's home) | lists and resumes your agent chats |
 | Monitors | chat always opened on the first monitor | a pill on every bar, chat opens where you clicked |
